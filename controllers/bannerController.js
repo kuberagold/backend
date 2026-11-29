@@ -38,13 +38,13 @@ const createBanner = async (req, res, next) => {
     if (req.body.ctaLink && !safeUrl(req.body.ctaLink)) {
       return errorResponse(res, { statusCode: 400, message: 'Button link must start with / or http(s)://' });
     }
-    const { title, subtitle, badgeText, imageUrl, ctaText, ctaLink } = pickBannerChanges(req.body);
+    const { title, subtitle, badgeText, imageUrl, ctaText, ctaLink, imageStyle = 'dimmed' } = pickBannerChanges(req.body);
     const order = Number(req.body.order) || 0;
     const isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : undefined;
 
     if (mongoose.connection.readyState === 1) {
       const banner = await Banner.create({
-        title, subtitle, badgeText, imageUrl,
+        title, subtitle, badgeText, imageUrl, imageStyle,
         ctaText: ctaText || 'Check Live Rates',
         ctaLink: ctaLink || '/live-rates',
         order: order || 0,
@@ -55,7 +55,7 @@ const createBanner = async (req, res, next) => {
     } else {
       const banner = {
         _id: String(Date.now()),
-        title, subtitle, badgeText, imageUrl,
+        title, subtitle, badgeText, imageUrl, imageStyle,
         ctaText: ctaText || 'Check Live Rates',
         ctaLink: ctaLink || '/live-rates',
         order: order || 0,
@@ -84,6 +84,10 @@ const pickBannerChanges = (body = {}) => {
     if (!safeUrl(body[k])) throw Object.assign(new Error(`${k} must start with / or http(s)://`), { statusCode: 400 });
     out[k] = body[k];
   });
+  if (body.imageStyle !== undefined) {
+    if (!['dimmed', 'full'].includes(body.imageStyle)) throw Object.assign(new Error('imageStyle must be dimmed or full'), { statusCode: 400 });
+    out.imageStyle = body.imageStyle;
+  }
   if (body.order !== undefined) out.order = Number(body.order) || 0;
   if (body.isActive !== undefined) out.isActive = Boolean(body.isActive);
   return out;

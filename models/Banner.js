@@ -22,6 +22,13 @@ const bannerSchema = new mongoose.Schema(
       required: [true, 'Please provide an image URL'],
       trim: true
     },
+    // 'dimmed': photo faded behind the text. 'full': designed artwork (e.g. brand ambassador)
+    // shown at full brightness, anchored right, with the text kept on the left.
+    imageStyle: {
+      type: String,
+      enum: ['dimmed', 'full'],
+      default: 'dimmed'
+    },
     ctaText: {
       type: String,
       default: 'Check Live Rates'
