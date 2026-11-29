@@ -164,7 +164,7 @@ const memoryStore = {
     {
       _id: '665000000000000000000021',
       title: 'German XRF Non-Destructive Purity Testing',
-      subtitle: 'Instant elemental composition analysis in 3 minutes without melting, cutting or damage. Zero hidden deductions.',
+      subtitle: 'Elemental composition analysis in 3 minutes without melting, cutting or damage. Zero hidden deductions.',
       badgeText: 'German XRF Technology',
       imageUrl: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?auto=format&fit=crop&w=1400&q=80',
       ctaText: 'How Valuation Works',
@@ -213,7 +213,7 @@ const memoryStore = {
       whatsapp: '+9779851054321',
       email: 'kumaripati@kuberagoldnepal.com',
       hours: 'Sunday – Friday: 10:00 AM – 6:00 PM (Saturday Closed)',
-      services: ['Gold Buyback', 'Silver Buyback', 'German XRF Purity Testing', 'Instant Bank Payout'],
+      services: ['Gold Buyback', 'Silver Buyback', 'German XRF Purity Testing', 'Bank Payout'],
       mapUrl: 'https://maps.google.com/?q=Kumaripati+Lalitpur+Nepal',
       image: '',
       isHeadOffice: false,
@@ -353,7 +353,7 @@ $$10\\text{ g} \\times \\left(\\frac{22}{24}\\right) = 9.166\\text{ grams of pur
       _id: '665000000000000000000034',
       title: 'What Is German XRF Technology? How Computerized Testing Protects Sellers',
       slug: 'what-is-german-xrf-technology',
-      excerpt: 'Explore how X-Ray Fluorescence (XRF) spectrometry provides instant non-destructive elemental analysis without scratching or melting jewellery.',
+      excerpt: 'Explore how X-Ray Fluorescence (XRF) spectrometry provides non-destructive elemental analysis without scratching or melting jewellery.',
       content: `### What Is German XRF Technology?
 
 German X-Ray Fluorescence (XRF) spectroscopy is the global gold standard for non-destructive elemental composition analysis.
@@ -543,7 +543,7 @@ Precious metals in Nepal are traditionally measured in **Tola** and **Lal**, whi
 - **1 Troy Ounce** $= 31.1035$ Grams $= 2.6666$ Tola
 - **1 Kilogram** $= 1,000$ Grams $= 85.735$ Tola
 
-Use our live online calculator to convert any weight instantaneously into NPR valuation!`,
+Use our live online calculator to convert any weight into NPR valuation!`,
       coverImage: 'https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=1200&q=80',
       category: 'Knowledge Base',
       tags: ['Tola to Gram', 'Lal', 'Conversion Table', 'Weight Units'],
