@@ -38,13 +38,13 @@ const createBanner = async (req, res, next) => {
     if (req.body.ctaLink && !safeUrl(req.body.ctaLink)) {
       return errorResponse(res, { statusCode: 400, message: 'Button link must start with / or http(s)://' });
     }
-    const { title, subtitle, badgeText, imageUrl, ctaText, ctaLink, imageStyle = 'dimmed' } = pickBannerChanges(req.body);
+    const { title, subtitle, badgeText, imageUrl, ctaText, ctaLink, imageStyle = 'dimmed', highlight = '', caption = '' } = pickBannerChanges(req.body);
     const order = Number(req.body.order) || 0;
     const isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : undefined;
 
     if (mongoose.connection.readyState === 1) {
       const banner = await Banner.create({
-        title, subtitle, badgeText, imageUrl, imageStyle,
+        title, subtitle, badgeText, imageUrl, imageStyle, highlight, caption,
         ctaText: ctaText || 'Check Live Rates',
         ctaLink: ctaLink || '/live-rates',
         order: order || 0,
@@ -55,7 +55,7 @@ const createBanner = async (req, res, next) => {
     } else {
       const banner = {
         _id: String(Date.now()),
-        title, subtitle, badgeText, imageUrl, imageStyle,
+        title, subtitle, badgeText, imageUrl, imageStyle, highlight, caption,
         ctaText: ctaText || 'Check Live Rates',
         ctaLink: ctaLink || '/live-rates',
         order: order || 0,
@@ -69,7 +69,7 @@ const createBanner = async (req, res, next) => {
   }
 };
 
-const BANNER_TEXT_FIELDS = { title: 200, subtitle: 500, badgeText: 80, ctaText: 80 };
+const BANNER_TEXT_FIELDS = { title: 200, subtitle: 500, badgeText: 80, ctaText: 80, highlight: 80, caption: 120 };
 
 // Links and images must be site paths ("/...") or http(s) URLs: blocks javascript: and data: links
 const safeUrl = (u) => typeof u === 'string' && u.length <= 1000 && (/^https?:\/\//i.test(u) || /^\/(?!\/)/.test(u));
