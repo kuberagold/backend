@@ -6,7 +6,12 @@ const {
   updateDailyRate,
   calculateExchangeValue
 } = require('../controllers/goldRateController');
-const { getInternationalHistory } = require('../controllers/intlGoldController');
+const {
+  getInternationalHistory,
+  listManualPrices,
+  setManualPrice,
+  deleteManualPrice
+} = require('../controllers/intlGoldController');
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 const { ROLES } = require('../config/roles');
@@ -24,5 +29,11 @@ router.post(
   authorize(ROLES.ADMIN, ROLES.SUPERADMIN),
   updateDailyRate
 );
+
+// International gold price entered by hand (overrides the market feed for that day)
+const adminOnly = [authenticateToken, authorize(ROLES.ADMIN, ROLES.SUPERADMIN)];
+router.get('/international/manual', ...adminOnly, listManualPrices);
+router.post('/international/manual', ...adminOnly, setManualPrice);
+router.delete('/international/manual/:day', ...adminOnly, deleteManualPrice);
 
 module.exports = router;

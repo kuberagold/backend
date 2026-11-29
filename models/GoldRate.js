@@ -51,6 +51,11 @@ const goldRateSchema = new mongoose.Schema(
       type: Number,
       default: 0
     },
+    // Silver as published per tola (FENEGOSIDA), kept exactly as entered
+    silverRatePerTola: {
+      type: Number,
+      default: 0
+    },
     marketTrend: {
       type: String,
       enum: ['up', 'down', 'stable'],

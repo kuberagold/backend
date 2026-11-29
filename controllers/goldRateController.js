@@ -149,6 +149,7 @@ const updateDailyRate = async (req, res, next) => {
       rates,
       silverRatePerGram = 0,
       silverRatePerKg = 0,
+      silverRatePerTola: silverTolaInput,
       notes,
       confirmLargeChange = false
     } = req.body;
@@ -200,8 +201,11 @@ const updateDailyRate = async (req, res, next) => {
         problems.push(`${present[i].carat} sell rate must be lower than ${present[i - 1].carat}`);
       }
     }
-    const silverGram = Number(silverRatePerGram);
-    if (!Number.isFinite(silverGram) || silverGram < 0) problems.push('Silver rate must be zero or a positive number');
+    // Silver may be sent per tola (as FENEGOSIDA publishes it); per gram and per kg follow from it
+    const silverTola = num(silverTolaInput);
+    const silverGram = silverTola ? round2(silverTola / TOLA) : Number(silverRatePerGram);
+    if (silverTola !== null && (!Number.isFinite(silverTola) || silverTola < 0)) problems.push('Silver rate per tola must be zero or a positive number');
+    else if (!Number.isFinite(silverGram) || silverGram < 0) problems.push('Silver rate must be zero or a positive number');
     if (problems.length) {
       return errorResponse(res, { statusCode: 400, message: problems.join('. ') });
     }
@@ -231,7 +235,8 @@ const updateDailyRate = async (req, res, next) => {
       }
     }
 
-    const finalSilverKg = silverRatePerKg || Math.round(silverRatePerGram * 1000);
+    const finalSilverKg = silverTola ? Math.round((silverTola / TOLA) * 1000) : (Number(silverRatePerKg) || Math.round(silverGram * 1000));
+    const finalSilverTola = silverTola || Math.round(silverGram * TOLA);
 
     let marketTrend = 'stable';
     let changePercentage = 0;
@@ -259,8 +264,9 @@ const updateDailyRate = async (req, res, next) => {
         rateDate: rateDate ? new Date(rateDate) : new Date(),
         currency,
         rates: formattedRates,
-        silverRatePerGram: Number(silverRatePerGram),
+        silverRatePerGram: silverGram,
         silverRatePerKg: finalSilverKg,
+        silverRatePerTola: finalSilverTola,
         marketTrend,
         changePercentage,
         changeValue,
@@ -294,8 +300,9 @@ const updateDailyRate = async (req, res, next) => {
         rateDate: new Date(),
         currency,
         rates: formattedRates,
-        silverRatePerGram: Number(silverRatePerGram),
+        silverRatePerGram: silverGram,
         silverRatePerKg: finalSilverKg,
+        silverRatePerTola: finalSilverTola,
         marketTrend,
         changePercentage,
         changeValue,
