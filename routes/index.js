@@ -10,6 +10,7 @@ const userRoutes = require('./userRoutes');
 const settingRoutes = require('./settingRoutes');
 const branchRoutes = require('./branchRoutes');
 const noticeRoutes = require('./noticeRoutes');
+const analyticsRoutes = require('./analyticsRoutes');
 
 // Mount routes
 router.use('/auth', authRoutes);
@@ -21,5 +22,6 @@ router.use('/users', userRoutes);
 router.use('/settings', settingRoutes);
 router.use('/branches', branchRoutes);
 router.use('/notices', noticeRoutes);
+router.use('/analytics', analyticsRoutes);
 
 module.exports = router;

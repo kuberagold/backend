@@ -8,6 +8,8 @@ const { ROLES } = require('../config/roles');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 
 const { getJwtSecret } = require('../middleware/security');
+const securityLog = require('../utils/securityLog');
+const { geoFromRequest } = require('../utils/visitorInfo');
 
 const generateToken = (id) => {
   return jwt.sign({ id: String(id) }, getJwtSecret(), {
@@ -137,14 +139,32 @@ const login = async (req, res, next) => {
       const user = await User.findOne({ email }).select('+password');
       if (!user) await bcrypt.compare(password, DUMMY_HASH); // same timing whether or not the email exists
       if (!user || !(await user.matchPassword(password))) {
+        const geo = geoFromRequest(req);
+        await securityLog.record({
+          type: 'failed_login',
+          // From outside Nepal is more suspicious; 5 or more in an hour is always high
+          severity: geo.country && geo.country !== 'NP' ? 'high' : 'medium',
+          escalateAt: 5,
+          req,
+          email,
+          user: user?._id,
+          detail: user
+            ? `Wrong password for the ${user.role} account ${email}.`
+            : `Login tried with ${email}, which is not a staff account.`,
+        });
         return errorResponse(res, { statusCode: 401, message: 'Invalid email or password' });
       }
       if (!user.isActive) {
+        await securityLog.record({
+          type: 'inactive_login', severity: 'medium', req, email, user: user._id,
+          detail: `Correct password used for the deactivated account ${email}.`,
+        });
         return errorResponse(res, { statusCode: 403, message: 'Account is deactivated' });
       }
 
       user.lastLogin = new Date();
       await user.save();
+      await securityLog.noteStaffLogin(req, user);
       const token = generateToken(user._id);
 
       return successResponse(res, {

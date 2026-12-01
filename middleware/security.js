@@ -12,29 +12,51 @@ const securityHeaders = helmet({
 });
 
 // ---------- Rate limits ----------
-const limitResponse = (message) => (req, res) =>
-  res.status(429).json({ success: false, message });
+// Hitting a limit is logged as unusual activity (alert: { type, severity, detail })
+// During a flood, write the log at most once a minute per network address and limit
+const lastLogged = new Map();
+const shouldLog = (key) => {
+  const now = Date.now();
+  if (now - (lastLogged.get(key) || 0) < 60 * 1000) return false;
+  if (lastLogged.size > 5000) lastLogged.clear();
+  lastLogged.set(key, now);
+  return true;
+};
 
-const makeLimiter = ({ windowMs, limit, message, skipSuccessfulRequests = false }) =>
+const limitResponse = (message, alert) => async (req, res) => {
+  if (alert && shouldLog(`${alert.type}|${req.ip}`)) {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    await require('../utils/securityLog').record({ ...alert, req, email, path: req.originalUrl });
+  }
+  res.status(429).json({ success: false, message });
+};
+
+const makeLimiter = ({ windowMs, limit, message, skipSuccessfulRequests = false, alert }) =>
   rateLimit({
     windowMs,
     limit,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     skipSuccessfulRequests,
-    handler: limitResponse(message),
+    handler: limitResponse(message, alert),
   });
 
 const MIN = 60 * 1000;
 
 const limiters = {
   // Whole API. Generous, because many Nepali ISPs put lots of customers behind one IP (CGNAT).
-  api: makeLimiter({ windowMs: 15 * MIN, limit: 1000, message: 'Too many requests. Please slow down and try again shortly.' }),
+  api: makeLimiter({ windowMs: 15 * MIN, limit: 1000, message: 'Too many requests. Please slow down and try again shortly.',
+    alert: { type: 'rate_limited', severity: 'medium', detail: 'More than 1000 requests in 15 minutes from one network address; further requests were refused for a while.' } }),
   // Failed logins only, so staff logging in normally are never blocked
-  login: makeLimiter({ windowMs: 15 * MIN, limit: 10, skipSuccessfulRequests: true, message: 'Too many failed login attempts. Please wait 15 minutes and try again.' }),
-  register: makeLimiter({ windowMs: 60 * MIN, limit: 5, message: 'Too many sign-up attempts from this network. Please try again later.' }),
+  login: makeLimiter({ windowMs: 15 * MIN, limit: 10, skipSuccessfulRequests: true, message: 'Too many failed login attempts. Please wait 15 minutes and try again.',
+    alert: { type: 'login_blocked', severity: 'high', detail: '10 or more wrong passwords in 15 minutes; this network address was blocked from logging in for 15 minutes. Possible password guessing.' } }),
+  register: makeLimiter({ windowMs: 60 * MIN, limit: 5, message: 'Too many sign-up attempts from this network. Please try again later.',
+    alert: { type: 'register_blocked', severity: 'high', detail: 'More than 5 staff sign-up attempts in an hour; further attempts were refused. Possible registration-key guessing.' } }),
   // Public enquiry / appointment forms
-  inquiry: makeLimiter({ windowMs: 60 * MIN, limit: 10, message: 'Too many enquiries sent from this network. Please call or WhatsApp us instead.' }),
+  inquiry: makeLimiter({ windowMs: 60 * MIN, limit: 10, message: 'Too many enquiries sent from this network. Please call or WhatsApp us instead.',
+    alert: { type: 'form_flood', severity: 'medium', detail: 'More than 10 enquiry or booking forms sent in an hour from one network address; further forms were refused. Possible spam.' } }),
+  // Visit counting from the website: a person opens far fewer pages than this
+  track: makeLimiter({ windowMs: 1 * MIN, limit: 60, message: 'Too many requests.' }),
   calculator: makeLimiter({ windowMs: 1 * MIN, limit: 60, message: 'Too many calculations. Please wait a minute.' }),
 };
 
