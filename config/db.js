@@ -18,8 +18,12 @@ const connectDB = () => {
   connPromise = mongoose
     .connect(mongoUri, {
       // Cold starts on Vercel can need longer for the first Atlas handshake (function limit is 15 s)
-      serverSelectionTimeoutMS: isServerless() ? 10000 : 5000,
-      maxPoolSize: isServerless() ? 5 : 10,
+      serverSelectionTimeoutMS: isServerless() ? 8000 : 5000,
+      // Few connections per instance, and idle ones closed: during a traffic surge Vercel starts
+      // many instances at once, and together they must stay under the Atlas connection limit
+      maxPoolSize: isServerless() ? 3 : 10,
+      minPoolSize: 0,
+      maxIdleTimeMS: isServerless() ? 20000 : 0,
     })
     .then((conn) => {
       console.log(`[Database] MongoDB connected: ${conn.connection.host}`);
@@ -43,12 +47,48 @@ const connectDB = () => {
   return connPromise;
 };
 
+// Resolves true as soon as the connection is up again, or false after `ms`.
+const waitForConnection = (ms) => new Promise((resolve) => {
+  if (mongoose.connection.readyState === 1) return resolve(true);
+  const conn = mongoose.connection;
+  const done = (ok) => {
+    clearTimeout(timer);
+    conn.off('connected', onUp);
+    conn.off('reconnected', onUp);
+    resolve(ok);
+  };
+  const onUp = () => done(true);
+  const timer = setTimeout(() => done(false), ms);
+  conn.on('connected', onUp);
+  conn.on('reconnected', onUp);
+});
+
 // Express middleware: in production/serverless, wait for the database before handling
-// the request (cold starts). In development it never waits, so the memory fallback stays fast.
+// the request. In development it never waits, so the memory fallback stays fast.
+// Two cases: a new instance still connecting (cold start), and a warm instance whose earlier
+// connection dropped (e.g. Atlas busy during a traffic surge). Before, the second case answered
+// 503 instantly; now it waits up to 3 s for the driver to reconnect, then starts a fresh connection.
+// Shared by all requests waiting at the same moment, so only one reconnect happens
+let recovering = null;
+const recover = () => {
+  if (!recovering) {
+    recovering = (async () => {
+      const lostEarlierConnection = connPromise && mongoose.connection.readyState !== 2;
+      if (lostEarlierConnection && !(await waitForConnection(3000))) {
+        console.warn('[Database] Connection did not come back within 3 s; reconnecting.');
+        connPromise = null;
+        await mongoose.disconnect().catch(() => {});
+      }
+      if (mongoose.connection.readyState !== 1) await connectDB();
+    })().catch(() => {}).finally(() => { recovering = null; });
+  }
+  return recovering;
+};
+
 const ensureDatabase = async (req, res, next) => {
   const mustWait = process.env.NODE_ENV === 'production' || isServerless();
   if (mustWait && mongoose.connection.readyState !== 1) {
-    try { await connectDB(); } catch { /* requireDatabaseInProduction answers 503 */ }
+    await recover(); // on failure, requireDatabaseInProduction answers 503
   }
   next();
 };

@@ -90,6 +90,8 @@ const sanitizeRequest = (req, res, next) => {
 // write on restart and enable the demo accounts. Answer 503 until MongoDB is back.
 const requireDatabaseInProduction = (req, res, next) => {
   if (!isProd() || mongoose.connection.readyState === 1) return next();
+  // Logged so the cause of a 503 is visible in the Vercel logs
+  console.warn(`[Database] 503 for ${req.method} ${req.originalUrl}: database state ${mongoose.connection.readyState}`);
   return res.status(503).json({ success: false, message: 'Service temporarily unavailable. Please try again shortly.' });
 };
 
