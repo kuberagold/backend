@@ -8,11 +8,11 @@ const getLatestRates = async (req, res, next) => {
   try {
     if (mongoose.connection.readyState === 1) {
       let latestRate = await GoldRate.findOne({ isCurrent: true })
-        .populate('updatedBy', 'name email role')
+        .select('-updatedBy') // public answer: no staff details
         .sort({ rateDate: -1 });
 
       if (!latestRate) {
-        latestRate = await GoldRate.findOne().sort({ rateDate: -1 });
+        latestRate = await GoldRate.findOne().select('-updatedBy').sort({ rateDate: -1 });
       }
 
       return successResponse(res, {

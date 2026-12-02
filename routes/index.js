@@ -11,6 +11,7 @@ const settingRoutes = require('./settingRoutes');
 const branchRoutes = require('./branchRoutes');
 const noticeRoutes = require('./noticeRoutes');
 const analyticsRoutes = require('./analyticsRoutes');
+const apiKeyRoutes = require('./apiKeyRoutes');
 
 // Mount routes
 router.use('/auth', authRoutes);
@@ -23,5 +24,6 @@ router.use('/settings', settingRoutes);
 router.use('/branches', branchRoutes);
 router.use('/notices', noticeRoutes);
 router.use('/analytics', analyticsRoutes);
+router.use('/api-keys', apiKeyRoutes);
 
 module.exports = router;

@@ -13,9 +13,14 @@ const {
   deleteManualPrice
 } = require('../controllers/intlGoldController');
 const { fetchRateNow, getAutoUpdate, setAutoUpdate, tick } = require('../controllers/rateAutoUpdateController');
+const { getPrice } = require('../controllers/priceApiController');
+const { requireApiKey } = require('../middleware/apiKeyMiddleware');
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 const { ROLES } = require('../config/roles');
+
+// Gold and silver prices for other systems: needs an API key made by the superadmin
+router.get('/price', requireApiKey, getPrice);
 
 // Public endpoints
 router.get('/latest', getLatestRates);
