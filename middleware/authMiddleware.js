@@ -43,6 +43,14 @@ const authenticateToken = async (req, res, next) => {
       });
     }
 
+    // Password changed after this token was issued: the old sign-in no longer counts
+    if (user.passwordChangedAt && decoded.iat * 1000 < new Date(user.passwordChangedAt).getTime()) {
+      return errorResponse(res, {
+        statusCode: 401,
+        message: 'Your password was changed. Please log in again.'
+      });
+    }
+
     if (!user.isActive) {
       return errorResponse(res, {
         statusCode: 403,

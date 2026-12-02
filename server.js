@@ -130,6 +130,8 @@ if (require.main === module && !process.env.VERCEL) {
     console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
     console.log('===============================================');
   });
+  // A normal server has its own timer for the automatic rate update (does nothing while switched off)
+  setInterval(require('./utils/rateAutoUpdate').safeRun, 60 * 1000);
 }
 
 module.exports = app;

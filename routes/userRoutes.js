@@ -4,7 +4,8 @@ const {
   getAllUsers,
   updateUserRole,
   toggleUserStatus,
-  deleteUser
+  deleteUser,
+  setUserPassword
 } = require('../controllers/userController');
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
@@ -17,5 +18,6 @@ router.get('/', getAllUsers);
 router.put('/:id/role', updateUserRole);
 router.put('/:id/toggle-status', toggleUserStatus);
 router.delete('/:id', deleteUser);
+router.put('/:id/password', setUserPassword);
 
 module.exports = router;

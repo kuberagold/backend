@@ -11,10 +11,12 @@ const { getJwtSecret } = require('../middleware/security');
 const securityLog = require('../utils/securityLog');
 const { geoFromRequest } = require('../utils/visitorInfo');
 
+// Staff stay signed in for exactly one day, whatever JWT_EXPIRE says on a given server
+const SESSION_LENGTH = '1d';
 const generateToken = (id) => {
   return jwt.sign({ id: String(id) }, getJwtSecret(), {
     algorithm: 'HS256',
-    expiresIn: process.env.JWT_EXPIRE || '1d'
+    expiresIn: SESSION_LENGTH
   });
 };
 
@@ -196,6 +198,49 @@ const publicUser = (u) => ({
   _id: u._id, name: u.name, email: u.email, phone: u.phone, role: u.role, isActive: u.isActive, lastLogin: u.lastLogin
 });
 
+// Saves a new password and ends every earlier sign-in of that account.
+// The time is set 1 s back so a token issued right after the change (same second) still works.
+const applyNewPassword = async (user, newPassword) => {
+  user.password = newPassword;
+  user.passwordChangedAt = new Date(Date.now() - 1000);
+  await user.save();
+};
+
+// Any signed-in staff member: change your own password. Body: { currentPassword, newPassword }
+// Answers with a fresh token, so this device stays signed in while all others are signed out.
+const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 128) {
+      return errorResponse(res, { statusCode: 400, message: 'Please enter your current password' });
+    }
+    if (!strongPassword(newPassword)) {
+      return errorResponse(res, { statusCode: 400, message: 'New password must be at least 8 characters and include a letter and a number' });
+    }
+    if (newPassword === currentPassword) {
+      return errorResponse(res, { statusCode: 400, message: 'The new password must be different from the current one' });
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return errorResponse(res, { statusCode: 503, message: 'Passwords can only be changed while the database is connected' });
+    }
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user || !(await user.matchPassword(currentPassword))) {
+      return errorResponse(res, { statusCode: 400, message: 'Current password is not correct' });
+    }
+    await applyNewPassword(user, newPassword);
+    await securityLog.record({
+      type: 'password_changed', severity: 'info', status: 'reviewed', req, email: user.email, user: user._id,
+      detail: `${user.name || user.email} changed their own password. Their other sign-ins were ended.`,
+    });
+    return successResponse(res, {
+      message: 'Password changed. You have been signed out on other devices.',
+      data: { token: generateToken(user._id) }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const getMe = async (req, res) => {
   return successResponse(res, {
     message: 'Profile retrieved successfully',
@@ -215,6 +260,9 @@ const updateProfile = async (req, res, next) => {
 };
 
 module.exports = {
+  changePassword,
+  applyNewPassword,
+  strongPassword,
   register,
   login,
   getMe,

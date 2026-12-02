@@ -43,6 +43,10 @@ const userSchema = new mongoose.Schema(
     },
     lastLogin: {
       type: Date
+    },
+    // Set when the password changes; sign-ins (tokens) from before this time stop working
+    passwordChangedAt: {
+      type: Date
     }
   },
   {

@@ -21,7 +21,7 @@ Locally, `npm run dev` still runs it as a normal server.
 | `NODE_ENV` | `production` |
 | `MONGO_URI` | Atlas connection string |
 | `JWT_SECRET` | 64+ random characters (generate with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`). Do not reuse the development value. |
-| `JWT_EXPIRE` | `1d` (or `7d`) |
+| `JWT_EXPIRE` | not used: staff sessions are fixed at 1 day |
 | `CLIENT_URL` | Frontend address(es), comma-separated, e.g. `https://kuberagold.com,https://kuberagold-frontend-*.vercel.app` (the `*` stands for one part of the name and allows Vercel preview links) |
 | `REGISTRATION_SECRET` | Private key for the hidden `/staff-register` page. Leave unset to close registration. |
 | `REGISTRATION_ROLE` | `admin` or `guest` |
@@ -50,6 +50,10 @@ The seed script wipes existing data and refuses to run with `NODE_ENV=production
 - **Popup notice files** (images, PDF) are stored in MongoDB (GridFS), because Vercel has no permanent disk.
   Uploads are limited to 4 MB each (Vercel accepts at most 4.5 MB per request).
 - **Times** (appointment dates, rate dates, notice expiry) use Nepal time whatever region Vercel runs in.
+- **Automatic FENEGOSIDA rate** (switch on the admin Daily Rates page, off by default): from 10:30 Nepal time, one attempt
+  every 5 minutes, at most 10 a day. Attempts are started by website visits, plus one daily Vercel cron (from 11:15 Nepal time).
+  For exact timing, have any timer service open `/api/gold-rates/auto-update/tick` every 5 minutes from 10:30 to 11:20
+  Nepal time (04:45 to 05:35 UTC). It needs no key.
 - **Rate limits** are counted per serverless instance, so on Vercel they are a first line of defence, not a hard limit.
   For strict limits, connect a shared store such as Upstash Redis to `express-rate-limit`.
 - **Security tests:** `npm run security:check` runs 50 API checks against a local development backend.

@@ -12,6 +12,7 @@ const {
   setManualPrice,
   deleteManualPrice
 } = require('../controllers/intlGoldController');
+const { fetchRateNow, getAutoUpdate, setAutoUpdate, tick } = require('../controllers/rateAutoUpdateController');
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 const { ROLES } = require('../config/roles');
@@ -35,5 +36,11 @@ const adminOnly = [authenticateToken, authorize(ROLES.ADMIN, ROLES.SUPERADMIN)];
 router.get('/international/manual', ...adminOnly, listManualPrices);
 router.post('/international/manual', ...adminOnly, setManualPrice);
 router.delete('/international/manual/:day', ...adminOnly, deleteManualPrice);
+
+// Automatic FENEGOSIDA update: tick for timers (public), switch and status for staff
+router.get('/auto-update/tick', tick);
+router.get('/auto-update/fetch', ...adminOnly, fetchRateNow);
+router.get('/auto-update', ...adminOnly, getAutoUpdate);
+router.put('/auto-update', ...adminOnly, setAutoUpdate);
 
 module.exports = router;

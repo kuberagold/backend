@@ -3,6 +3,8 @@ const User = require('../models/User');
 const memoryStore = require('../utils/memoryStore');
 const { ROLES } = require('../config/roles');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
+const { applyNewPassword, strongPassword } = require('./authController');
+const securityLog = require('../utils/securityLog');
 
 const isDb = () => mongoose.connection.readyState === 1;
 const VALID_ROLES = Object.values(ROLES);
@@ -90,7 +92,36 @@ const deleteUser = async (req, res, next) => {
   }
 };
 
+// Superadmin: set a new password for another user (e.g. they forgot it). Body: { newPassword }
+// Their earlier sign-ins end at once. Your own password is changed under My password instead,
+// which asks for the current one.
+const setUserPassword = async (req, res, next) => {
+  try {
+    if (isSelf(req)) {
+      return errorResponse(res, { statusCode: 400, message: 'Use "Change my password" for your own account.' });
+    }
+    const { newPassword } = req.body;
+    if (!strongPassword(newPassword)) {
+      return errorResponse(res, { statusCode: 400, message: 'Password must be at least 8 characters and include a letter and a number' });
+    }
+    if (!isDb()) {
+      return errorResponse(res, { statusCode: 503, message: 'Passwords can only be changed while the database is connected' });
+    }
+    const user = await findUser(req.params.id);
+    if (!user) return errorResponse(res, { statusCode: 404, message: 'User not found' });
+    await applyNewPassword(user, newPassword);
+    await securityLog.record({
+      type: 'password_reset', severity: 'low', req, email: user.email, user: user._id,
+      detail: `${req.user.name || req.user.email} set a new password for ${user.name || user.email} (${user.role}). Their earlier sign-ins were ended.`,
+    });
+    return successResponse(res, { message: `New password set for ${user.name || user.email}`, data: safeUser(user) });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
+  setUserPassword,
   getAllUsers,
   updateUserRole,
   toggleUserStatus,
