@@ -9,7 +9,10 @@ const intlGoldPriceSchema = new mongoose.Schema(
     day: { type: String, required: true, unique: true }, // YYYY-MM-DD (UTC)
     date: { type: Date, required: true },
     usdPerOz: { type: Number, required: true },
-    source: { type: String, default: 'COMEX gold futures (GC=F)' },
+    source: { type: String, default: '' },
+    // The feed's own figure, kept while an admin's price replaces it, so it can be restored
+    feedPrice: Number,
+    feedSource: String,
     manual: { type: Boolean, default: false },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },

@@ -3,44 +3,35 @@ const IntlGoldPrice = require('../models/IntlGoldPrice');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 
 // International gold price history (USD / troy ounce).
-// Source: Yahoo Finance daily closes for COMEX gold futures (GC=F), fetched by the server
-// (never by the browser), cached in memory for an hour and saved to MongoDB, which is
-// served instead whenever the feed is unreachable.
-const FEED_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=1y&interval=1d';
-const SOURCE = 'COMEX gold futures (GC=F)';
-const CACHE_MS = 60 * 60 * 1000;
+// The live spot price comes from gold-api.com (no key; its terms allow commercial use). It is asked
+// for at most every 30 minutes and saved as that day's price, so each day ends with its last price.
+// Earlier days are read from MongoDB; those before December 2026 are COMEX futures closes.
+const FEED_URL = 'https://api.gold-api.com/price/XAU';
+const SOURCE = 'Spot price (gold-api.com)';
+const CACHE_MS = 30 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 6000;
+const MAX_MOVE = 0.15; // a bigger jump from the last saved price is treated as a feed error
 
 let cache = { at: 0, points: null };
 let inflight = null;
 
 const dayKey = (d) => d.toISOString().slice(0, 10);
 
+// Turns the feed's answer into { day, date, usdPerOz }, or throws when it cannot be trusted
+const readFeed = (json, last, now = new Date()) => {
+  const price = Math.round(Number(json?.price) * 100) / 100;
+  const date = new Date(json?.updatedAt);
+  if (json?.symbol !== 'XAU' || json?.currency !== 'USD' || !(price > 0)) throw new Error('feed sent an unexpected answer');
+  if (!(Math.abs(now - date) < 60 * 60 * 1000)) throw new Error('feed price is out of date');
+  const recent = last && now - new Date(last.date) < 7 * 864e5;
+  if (recent && Math.abs(price - last.usdPerOz) / last.usdPerOz > MAX_MOVE) throw new Error(`feed price ${price} is too far from ${last.usdPerOz}`);
+  return { day: dayKey(date), date, usdPerOz: price };
+};
+
 const fetchFeed = async () => {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-  try {
-    const res = await fetch(FEED_URL, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ctrl.signal });
-    if (!res.ok) throw new Error(`feed HTTP ${res.status}`);
-    const json = await res.json();
-    const r = json?.chart?.result?.[0];
-    const ts = r?.timestamp || [];
-    const close = r?.indicators?.quote?.[0]?.close || [];
-    const byDay = new Map();
-    ts.forEach((t, i) => {
-      const v = close[i];
-      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return;
-      const date = new Date(t * 1000);
-      byDay.set(dayKey(date), { date, usdPerOz: Math.round(v * 100) / 100 });
-    });
-    const points = [...byDay.entries()]
-      .map(([day, p]) => ({ day, ...p }))
-      .sort((a, b) => a.date - b.date);
-    if (points.length < 2) throw new Error('feed returned no prices');
-    return points;
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await fetch(FEED_URL, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`feed HTTP ${res.status}`);
+  return res.json();
 };
 
 const MANUAL_SOURCE = 'Entered by Kubera admin';
@@ -100,20 +91,35 @@ const loadFromDb = async () => {
   return rows.map((r) => ({ day: r.day, date: r.date, usdPerOz: r.usdPerOz }));
 };
 
+const isWeekend = (d) => [0, 6].includes(d.getUTCDay()); // the market is closed, so there is no new price
+
+const refresh = async () => {
+  const saved = await loadFromDb();
+  const now = new Date();
+  if (isWeekend(now)) return { points: saved, live: true };
+  // Another server instance may have just asked
+  if (mongoose.connection.readyState === 1) {
+    const today = await IntlGoldPrice.findOne({ day: dayKey(now), source: SOURCE }).select('updatedAt').lean();
+    if (today && now - today.updatedAt < CACHE_MS) return { points: saved, live: true };
+  }
+  try {
+    const point = readFeed(await fetchFeed(), saved[saved.length - 1], now);
+    await saveToDb([point]).catch((e) => console.error('IntlGoldPrice save failed:', e.message));
+    return { points: [...saved.filter((p) => p.day !== point.day), point], live: true };
+  } catch (e) {
+    console.error('International gold feed unavailable:', e.message);
+    return { points: saved, live: false };
+  }
+};
+
 const getPoints = async () => {
-  if (cache.points && Date.now() - cache.at < CACHE_MS) return { points: cache.points, live: true };
+  if (cache.points && Date.now() - cache.at < CACHE_MS) return { points: cache.points, live: cache.live };
   if (!inflight) {
-    inflight = fetchFeed()
-      .then(async (points) => {
-        cache = { at: Date.now(), points };
-        saveToDb(points).catch((e) => console.error('IntlGoldPrice save failed:', e.message));
-        return { points, live: true };
-      })
-      .catch(async (e) => {
-        console.error('International gold feed unavailable:', e.message);
-        const points = await loadFromDb();
-        if (points.length) cache = { at: Date.now() - CACHE_MS + 5 * 60 * 1000, points }; // retry feed in 5 min
-        return { points, live: false };
+    inflight = refresh()
+      .then((r) => {
+        // After a failure, ask again in 5 minutes
+        if (r.points.length) cache = { at: Date.now() - (r.live ? 0 : CACHE_MS - 5 * 60 * 1000), ...r };
+        return r;
       })
       .finally(() => { inflight = null; });
   }
@@ -185,9 +191,12 @@ const setManualPrice = async (req, res, next) => {
     if (!Number.isFinite(usdPerOz) || usdPerOz < 100 || usdPerOz > 20000) problems.push('Price must be between 100 and 20,000 US dollars per ounce');
     if (problems.length) return errorResponse(res, { statusCode: 400, message: problems.join('. ') });
 
+    // Keep the feed's figure for this day, so removing the manual price can bring it back
+    const old = await IntlGoldPrice.findOne({ day }).lean();
+    const keep = old && !old.manual ? { feedPrice: old.usdPerOz, feedSource: old.source } : {};
     const doc = await IntlGoldPrice.findOneAndUpdate(
       { day },
-      { $set: { date, usdPerOz, source: MANUAL_SOURCE, manual: true, updatedBy: req.user?._id } },
+      { $set: { ...keep, date, usdPerOz, source: MANUAL_SOURCE, manual: true, updatedBy: req.user?._id } },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     ).lean();
     invalidateManual();
@@ -207,14 +216,27 @@ const deleteManualPrice = async (req, res, next) => {
     if (requireDb(res)) return;
     const day = String(req.params.day || '');
     if (!DAY_RE.test(day)) return errorResponse(res, { statusCode: 400, message: 'Invalid date' });
-    const removed = await IntlGoldPrice.findOneAndDelete({ day, manual: true }).lean();
-    if (!removed) return errorResponse(res, { statusCode: 404, message: 'No manual price for that date' });
+    const entry = await IntlGoldPrice.findOne({ day, manual: true }).lean();
+    if (!entry) return errorResponse(res, { statusCode: 404, message: 'No manual price for that date' });
+    if (entry.feedPrice) {
+      await IntlGoldPrice.updateOne({ day }, {
+        $set: { usdPerOz: entry.feedPrice, source: entry.feedSource || '', manual: false },
+        $unset: { feedPrice: 1, feedSource: 1, updatedBy: 1 },
+      });
+    } else {
+      await IntlGoldPrice.deleteOne({ day, manual: true });
+    }
     invalidateManual();
-    cache = { at: 0, points: null }; // refetch so the feed's own figure for that day comes back
-    return successResponse(res, { message: `Manual price for ${day} removed. The market feed price is used again.` });
+    cache = { at: 0, points: null };
+    const feedBack = entry.feedPrice || (day === dayKey(new Date()) && !isWeekend(new Date()));
+    return successResponse(res, {
+      message: feedBack
+        ? `Manual price for ${day} removed. The market feed price is used again.`
+        : `Manual price for ${day} removed. No feed price was saved for that day, so the chart skips it.`,
+    });
   } catch (error) {
     next(error);
   }
 };
 
-module.exports = { getInternationalHistory, listManualPrices, setManualPrice, deleteManualPrice };
+module.exports = { readFeed, getInternationalHistory, listManualPrices, setManualPrice, deleteManualPrice };
