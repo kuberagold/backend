@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Branch = require('../models/Branch');
 const memoryStore = require('../utils/memoryStore');
+const { locate, inNepal } = require('../utils/mapLocation');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 
 const isDb = () => mongoose.connection.readyState === 1;
@@ -28,6 +29,15 @@ const pickBranch = (body = {}) => {
       out[k] = String(body[k]).trim().slice(0, k === 'address' || k === 'hours' ? 300 : 150);
     }
   });
+  // The two numbers only make sense together
+  if (body.latitude !== undefined || body.longitude !== undefined) {
+    const given = [body.latitude, body.longitude].map((v) => (v === '' || v == null ? null : Number(v)));
+    const cleared = given.every((v) => v === null);
+    if (!cleared && (given.includes(null) || !inNepal(...given))) {
+      throw Object.assign(new Error('The map location must be a point in Nepal'), { statusCode: 400 });
+    }
+    [out.latitude, out.longitude] = given;
+  }
   return out;
 };
 
@@ -124,6 +134,18 @@ const updateBranch = async (req, res, next) => {
   }
 };
 
+// Staff: turn a pasted Google Maps link or coordinates into an exact point. Saves nothing.
+const locateBranch = async (req, res) => {
+  try {
+    const found = await locate(req.body?.text);
+    if (found.error) return errorResponse(res, { statusCode: 400, message: found.error });
+    return successResponse(res, { message: 'Location found', data: found });
+  } catch (err) {
+    console.error('[Map link]', err.message);
+    return errorResponse(res, { statusCode: 502, message: 'Could not open that Google Maps link. Please paste the coordinates instead.' });
+  }
+};
+
 const deleteBranch = async (req, res, next) => {
   try {
     let removed;
@@ -146,5 +168,6 @@ module.exports = {
   getAllBranchesAdmin,
   createBranch,
   updateBranch,
+  locateBranch,
   deleteBranch
 };

@@ -13,6 +13,9 @@ const branchSchema = new mongoose.Schema(
     // The public site reads days and times from it to show live open/closed status.
     hours: { type: String, default: '', trim: true },
     services: { type: [String], default: [] },
+    // Exact point for the map and directions; both null = use the address instead
+    latitude: { type: Number, default: null },
+    longitude: { type: Number, default: null },
     mapUrl: { type: String, default: '', trim: true },
     image: { type: String, default: '', trim: true },
     isHeadOffice: { type: Boolean, default: false },
