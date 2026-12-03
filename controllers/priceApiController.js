@@ -12,14 +12,17 @@ const tolaPrices = (doc) => {
   return {
     gold: gold?.sellRatePerTola || Math.round((gold?.sellRatePerGram || 0) * TOLA) || null,
     silver: doc?.silverRatePerTola || Math.round((doc?.silverRatePerGram || 0) * TOLA) || null,
+    gold10: gold?.sellRatePer10Gram,
+    silver10: doc?.silverRatePer10Gram,
   };
 };
 
-const metal = (name, purity, tola, before) => (tola ? {
+const metal = (name, purity, tola, before, ten) => (tola ? {
   name,
   purity,
   perTola: tola,
-  per10Gram: Math.round((tola / TOLA) * 10),
+  // The federation's own 10 gram price when saved, otherwise worked out from the tola price
+  per10Gram: ten || Math.round((tola / TOLA) * 10),
   perGram: Math.round((tola / TOLA) * 100) / 100,
   // Compared with the last rate of an earlier day; null when there is none
   changePerTola: before ? tola - before : null,
@@ -46,8 +49,8 @@ const getPrice = async (req, res, next) => {
       currency: 'NPR',
       date,
       updatedAt: doc.updatedAt || doc.rateDate,
-      gold: metal('Fine Gold (Chhapawal)', '24K', now.gold, before.gold),
-      silver: metal('Fine Silver', '999', now.silver, before.silver),
+      gold: metal('Fine Gold (Chhapawal)', '24K', now.gold, before.gold, now.gold10),
+      silver: metal('Fine Silver', '999', now.silver, before.silver, now.silver10),
     });
   } catch (error) {
     return next(error);

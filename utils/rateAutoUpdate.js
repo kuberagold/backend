@@ -46,14 +46,20 @@ const parseFeed = (rows) => {
     // The two published quantities must agree, otherwise the figures were read or typed wrongly
     const expected = (ten.price / 10) * CONVERSIONS.tolaToGrams;
     if (Math.abs(tola.price - expected) / expected > 0.02) throw new Error(`FENEGOSIDA ${label} tola and 10 gram prices do not agree`);
-    return tola;
+    return { ...tola, ten: ten.price };
   };
   const gold = read('छापावाल', 'gold');
   const silver = read('चाँदी', 'silver');
-  return { goldTola: gold.price, silverTola: silver.price, day: gold.day < silver.day ? gold.day : silver.day };
+  return {
+    goldTola: gold.price,
+    gold10Gram: gold.ten,
+    silverTola: silver.price,
+    silver10Gram: silver.ten,
+    day: gold.day < silver.day ? gold.day : silver.day,
+  };
 };
 
-const publish = async ({ goldTola, silverTola }, previous, now) => {
+const publish = async ({ goldTola, gold10Gram, silverTola, silver10Gram }, previous, now) => {
   const round2 = (v) => Math.round(v * 100) / 100;
   const goldGram = round2(goldTola / CONVERSIONS.tolaToGrams);
   const prev = previous?.rates?.find((r) => r.carat === '24K');
@@ -71,10 +77,12 @@ const publish = async ({ goldTola, silverTola }, previous, now) => {
       sellRatePerGram: goldGram,
       buyRatePerTola: goldTola,
       sellRatePerTola: goldTola,
+      sellRatePer10Gram: gold10Gram,
     }],
     silverRatePerGram: round2(silverTola / CONVERSIONS.tolaToGrams),
     silverRatePerKg: Math.round((silverTola / CONVERSIONS.tolaToGrams) * 1000),
     silverRatePerTola: silverTola,
+    silverRatePer10Gram: silver10Gram,
     marketTrend,
     changeValue,
     changePercentage: prev?.buyRatePerGram ? round2((changeValue / prev.buyRatePerGram) * 100) : 0,

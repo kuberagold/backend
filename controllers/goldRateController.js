@@ -65,6 +65,7 @@ const getRateHistory = async (req, res, next) => {
       let refGram = 0;
       let buyTola = 0;
       let refTola = 0;
+      let ref10Gram; // only when the federation's own figure was saved
 
       // Only real published figures; a day without the metal's market rate is dropped (filtered below).
       // Market reference = the FENEGOSIDA (federation) rate: the explicit reference field, else the
@@ -74,6 +75,7 @@ const getRateHistory = async (req, res, next) => {
         refGram = item.silverReferenceMarketRatePerGram || 0;
         buyTola = item.silverRatePerTola || Math.round(buyGram * tolaMultiplier);
         refTola = item.silverReferenceMarketRatePerTola || Math.round(refGram * tolaMultiplier);
+        ref10Gram = item.silverReferenceMarketRatePerGram ? undefined : item.silverRatePer10Gram;
       } else {
         const caratData = item.rates?.find(r => r.carat === carat) || {};
         buyGram = caratData.buyRatePerGram || 0;
@@ -82,6 +84,7 @@ const getRateHistory = async (req, res, next) => {
         refTola = caratData.referenceMarketRatePerTola
           || (caratData.referenceMarketRatePerGram ? 0 : caratData.sellRatePerTola)
           || Math.round(refGram * tolaMultiplier);
+        ref10Gram = caratData.referenceMarketRatePerGram ? undefined : caratData.sellRatePer10Gram;
       }
       if (!refGram && !refTola) return null;
 
@@ -99,6 +102,7 @@ const getRateHistory = async (req, res, next) => {
         referenceRatePerGram: refGram,
         buyRatePerTola: buyTola,
         referenceRatePerTola: refTola,
+        referenceRatePer10Gram: ref10Gram,
         silverRatePerGram: item.silverRatePerGram,
         silverRatePerTola: item.silverRatePerTola,
         marketTrend: item.marketTrend,
@@ -150,6 +154,7 @@ const updateDailyRate = async (req, res, next) => {
       silverRatePerGram = 0,
       silverRatePerKg = 0,
       silverRatePerTola: silverTolaInput,
+      silverRatePer10Gram,
       notes,
       confirmLargeChange = false
     } = req.body;
@@ -181,18 +186,25 @@ const updateDailyRate = async (req, res, next) => {
         buyRatePerGram,
         sellRatePerGram,
         buyRatePerTola,
-        sellRatePerTola
+        sellRatePerTola,
+        // Optional: the federation's own 10 gram price
+        sellRatePer10Gram: num(r.sellRatePer10Gram) ?? undefined
       };
     });
 
     // ---- Sanity checks: stop typing mistakes from going live on the public site ----
     const CARAT_ORDER = ['24K', '22K', '18K', '14K'];
     const problems = [];
+    // A 10 gram price must agree with the tola price (within 2%)
+    const check10Gram = (name, ten, tola) => {
+      if (ten !== undefined && !(Math.abs((ten / 10) * TOLA - tola) <= tola * 0.02)) problems.push(`${name} 10 gram and tola prices do not agree`);
+    };
     formattedRates.forEach((r) => {
       if (!CARAT_ORDER.includes(r.carat)) problems.push(`Unknown carat "${r.carat}"`);
       if (!Number.isFinite(r.buyRatePerGram) || r.buyRatePerGram <= 0) problems.push(`${r.carat} buy rate must be a positive number`);
       if (!Number.isFinite(r.sellRatePerGram) || r.sellRatePerGram <= 0) problems.push(`${r.carat} sell rate must be a positive number`);
       if (r.buyRatePerGram > r.sellRatePerGram) problems.push(`${r.carat} buy rate (${r.buyRatePerGram}) is higher than its sell rate (${r.sellRatePerGram})`);
+      check10Gram(r.carat, r.sellRatePer10Gram, r.sellRatePerTola);
     });
     if (!formattedRates.some((r) => r.carat === '24K')) problems.push('24K (fine gold) rate is required');
     const present = CARAT_ORDER.map((c) => formattedRates.find((r) => r.carat === c)).filter(Boolean);
@@ -206,6 +218,8 @@ const updateDailyRate = async (req, res, next) => {
     const silverGram = silverTola ? round2(silverTola / TOLA) : Number(silverRatePerGram);
     if (silverTola !== null && (!Number.isFinite(silverTola) || silverTola < 0)) problems.push('Silver rate per tola must be zero or a positive number');
     else if (!Number.isFinite(silverGram) || silverGram < 0) problems.push('Silver rate must be zero or a positive number');
+    const silver10Gram = num(silverRatePer10Gram) ?? undefined;
+    check10Gram('Silver', silver10Gram, silverTola || silverGram * TOLA);
     if (problems.length) {
       return errorResponse(res, { statusCode: 400, message: problems.join('. ') });
     }
@@ -267,6 +281,7 @@ const updateDailyRate = async (req, res, next) => {
         silverRatePerGram: silverGram,
         silverRatePerKg: finalSilverKg,
         silverRatePerTola: finalSilverTola,
+        silverRatePer10Gram: silver10Gram,
         marketTrend,
         changePercentage,
         changeValue,
@@ -303,6 +318,7 @@ const updateDailyRate = async (req, res, next) => {
         silverRatePerGram: silverGram,
         silverRatePerKg: finalSilverKg,
         silverRatePerTola: finalSilverTola,
+        silverRatePer10Gram: silver10Gram,
         marketTrend,
         changePercentage,
         changeValue,

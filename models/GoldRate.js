@@ -27,6 +27,11 @@ const rateItemSchema = new mongoose.Schema({
   sellRatePerTola: {
     type: Number,
     min: 0
+  },
+  // Per 10 grams exactly as FENEGOSIDA publishes it; absent when only the tola rate was entered
+  sellRatePer10Gram: {
+    type: Number,
+    min: 0
   }
 }, { _id: false });
 
@@ -55,6 +60,10 @@ const goldRateSchema = new mongoose.Schema(
     silverRatePerTola: {
       type: Number,
       default: 0
+    },
+    silverRatePer10Gram: {
+      type: Number,
+      min: 0
     },
     marketTrend: {
       type: String,
