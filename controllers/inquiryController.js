@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Inquiry = require('../models/Inquiry');
 const memoryStore = require('../utils/memoryStore');
+const { notifyBooking } = require('../utils/whatsapp');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const {
   MAX_DAILY_APPOINTMENTS,
@@ -196,6 +197,8 @@ const submitInquiry = async (req, res, next) => {
     }
 
     const inquiry = await saveRecord(buildRecord(v, { source: 'website' }));
+    // Awaited so it finishes before the serverless function stops; it never fails the booking
+    if (inquiry.appointmentDate) await notifyBooking(inquiry);
     return successResponse(res, {
       statusCode: 201,
       message: 'Your appointment has been registered successfully! Our counter team is expecting your visit.',
@@ -230,6 +233,7 @@ const createAppointmentByStaff = async (req, res, next) => {
       adminNotes: str(req.body.adminNotes, 2000),
       updatedBy: req.user?._id
     }));
+    await notifyBooking(inquiry);
     return successResponse(res, { statusCode: 201, message: 'Appointment booked', data: inquiry });
   } catch (error) {
     next(error);

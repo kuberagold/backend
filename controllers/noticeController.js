@@ -3,6 +3,7 @@ const Notice = require('../models/Notice');
 const memoryStore = require('../utils/memoryStore');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const { MAX_BYTES, saveFile, openFile, deleteFile, deleteOrphans } = require('../utils/noticeFiles');
+const { usedFileIds } = require('../utils/usedFiles');
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const mem = () => (memoryStore.notices = memoryStore.notices || []);
@@ -161,9 +162,8 @@ const uploadNoticeFile = async (req, res, next) => {
     const saved = await saveFile(req.body, name);
     if (saved.error) return errorResponse(res, { statusCode: 415, message: saved.error });
 
-    // Housekeeping: drop day-old uploads that never got attached to a notice
-    const used = dbReady() ? await Notice.distinct('attachment.fileId') : [];
-    deleteOrphans(used.filter(Boolean)).catch(() => {});
+    // Housekeeping: drop day-old uploads that no notice or banner uses
+    usedFileIds().then(deleteOrphans).catch(() => {});
 
     return successResponse(res, {
       statusCode: 201,

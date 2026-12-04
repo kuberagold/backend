@@ -2,6 +2,28 @@ const mongoose = require('mongoose');
 const Banner = require('../models/Banner');
 const memoryStore = require('../utils/memoryStore');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
+const { saveFile, deleteOrphans, sniff } = require('../utils/noticeFiles');
+const { usedFileIds } = require('../utils/usedFiles');
+
+// Formats every browser shows; HEIC and TIFF only work in Safari, so they are refused here
+const BANNER_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'];
+
+// Staff: upload a banner image. Returns its address for the banner's imageUrl.
+const uploadBannerImage = async (req, res, next) => {
+  try {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) return errorResponse(res, { statusCode: 400, message: 'No file received.' });
+    if (!BANNER_TYPES.includes(sniff(req.body)?.mime)) {
+      return errorResponse(res, { statusCode: 415, message: 'Please upload a JPG, PNG, WebP, AVIF or GIF image.' });
+    }
+    const name = decodeURIComponent(String(req.get('X-File-Name') || 'banner')).slice(0, 200);
+    const saved = await saveFile(req.body, name);
+    if (saved.error) return errorResponse(res, { statusCode: 415, message: saved.error });
+    usedFileIds().then(deleteOrphans).catch(() => {});
+    return successResponse(res, { statusCode: 201, message: 'Image uploaded', data: { imageUrl: `/notices/file/${saved.fileId}`, size: saved.size } });
+  } catch (error) {
+    next(error);
+  }
+};
 
 const getPublicBanners = async (req, res, next) => {
   try {
@@ -115,6 +137,7 @@ const updateBanner = async (req, res, next) => {
 const deleteBanner = async (req, res, next) => {
   try {
     if (mongoose.connection.readyState === 1) {
+      if (!mongoose.isValidObjectId(req.params.id)) return errorResponse(res, { statusCode: 404, message: 'Banner not found' });
       await Banner.findByIdAndDelete(req.params.id);
     } else {
       memoryStore.banners = memoryStore.banners.filter(b => b._id !== req.params.id);
@@ -130,5 +153,6 @@ module.exports = {
   getAllBannersAdmin,
   createBanner,
   updateBanner,
+  uploadBannerImage,
   deleteBanner
 };
