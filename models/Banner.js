@@ -1,5 +1,25 @@
 const mongoose = require('mongoose');
 
+// Where staff dragged the text block, in percent of the free space (0 = left/top, 100 = right/bottom)
+const textPoint = new mongoose.Schema({
+  x: { type: Number, min: 0, max: 100, required: true },
+  y: { type: Number, min: 0, max: 100, required: true },
+}, { _id: false });
+
+// Crop for one device: zoom in percent (100 = whole slide filled) and which part is shown
+// (0 = left/top edge, 100 = right/bottom edge)
+const cropPoint = new mongoose.Schema({
+  zoom: { type: Number, min: 100, max: 300, required: true },
+  x: { type: Number, min: 0, max: 100, required: true },
+  y: { type: Number, min: 0, max: 100, required: true },
+}, { _id: false });
+
+// Text box size for one device, in percent of the slide's width and height
+const framePoint = new mongoose.Schema({
+  w: { type: Number, min: 25, max: 100, required: true },
+  h: { type: Number, min: 10, max: 100, required: true },
+}, { _id: false });
+
 const bannerSchema = new mongoose.Schema(
   {
     title: {
@@ -40,6 +60,71 @@ const bannerSchema = new mongoose.Schema(
       enum: ['dimmed', 'full'],
       default: 'dimmed'
     },
+    // Optional per-device images: empty = use imageUrl
+    imageUrlTablet: { type: String, trim: true, default: '' },
+    imageUrlMobile: { type: String, trim: true, default: '' },
+    // Optional layout; empty = the standard layout
+    imageFocus: { type: String, enum: ['', 'left', 'center', 'right'], default: '' },
+    textPosition: { type: String, enum: ['', 'center', 'right'], default: '' },
+    textVertical: { type: String, enum: ['', 'top', 'bottom'], default: '' },
+    buttons: { type: String, enum: ['', 'own', 'none'], default: '' },
+    // Image visibility in percent (null = standard) and how strongly the image fades into the navy
+    imageOpacity: { type: Number, min: 10, max: 100, default: null },
+    overlay: { type: String, enum: ['', 'none', 'light', 'strong'], default: '' },
+    // Optional schedule: shown only from startsAt until endsAt
+    startsAt: { type: Date, default: null },
+    endsAt: { type: Date, default: null },
+    // Seconds on screen (null = standard 12)
+    durationSec: { type: Number, min: 4, max: 30, default: null },
+    // Dragged text position per device; null = the standard layout on that device
+    textPos: {
+      desktop: { type: textPoint, default: null },
+      tablet: { type: textPoint, default: null },
+      phone: { type: textPoint, default: null },
+    },
+    // Text block size per device in percent (null = 100, the standard size)
+    textScale: {
+      desktop: { type: Number, min: 50, max: 200, default: null },
+      tablet: { type: Number, min: 50, max: 200, default: null },
+      phone: { type: Number, min: 50, max: 200, default: null },
+    },
+    // Slide height per device in pixels (null = standard: 520 phone, 560 tablet, 620 computer)
+    heroHeight: {
+      desktop: { type: Number, min: 300, max: 1000, default: null },
+      tablet: { type: Number, min: 300, max: 1000, default: null },
+      phone: { type: Number, min: 300, max: 1000, default: null },
+    },
+    // Text box width and height per device; null = sized to the text (standard)
+    textFrame: {
+      desktop: { type: framePoint, default: null },
+      tablet: { type: framePoint, default: null },
+      phone: { type: framePoint, default: null },
+    },
+    // Text colours from the site palette, and title size; empty = standard
+    titleColor: { type: String, enum: ['', 'gold', 'goldLight', 'cream', 'navy'], default: '' },
+    bodyColor: { type: String, enum: ['', 'white', 'gold', 'cream', 'navy'], default: '' },
+    titleSize: { type: String, enum: ['', 'sm', 'lg'], default: '' },
+    // Picture edits, applied when shown (the uploaded file is not changed); null/empty = standard
+    imageCrop: {
+      desktop: { type: cropPoint, default: null },
+      tablet: { type: cropPoint, default: null },
+      phone: { type: cropPoint, default: null },
+    },
+    imageFlip: { type: String, enum: ['', 'x', 'y', 'xy'], default: '' },
+    imgBrightness: { type: Number, min: 50, max: 150, default: null },
+    imgContrast: { type: Number, min: 50, max: 150, default: null },
+    imgSaturate: { type: Number, min: 0, max: 200, default: null },
+    imgWarmth: { type: Number, min: 0, max: 100, default: null },
+    imgBlur: { type: Number, min: 0, max: 10, default: null },
+    // Text style; empty = standard
+    titleFont: { type: String, enum: ['', 'serif'], default: '' },
+    titleWeight: { type: String, enum: ['', 'bold', 'medium'], default: '' },
+    titleItalic: { type: String, enum: ['', 'italic'], default: '' },
+    titleCase: { type: String, enum: ['', 'upper', 'capitalize', 'none'], default: '' },
+    titleSpacing: { type: String, enum: ['', 'normal', 'wide'], default: '' },
+    bodySize: { type: String, enum: ['', 'sm', 'lg'], default: '' },
+    textShadow: { type: String, enum: ['', 'soft', 'strong'], default: '' },
+    textBox: { type: String, enum: ['', 'dark', 'glass'], default: '' },
     ctaText: {
       type: String,
       default: 'Check Live Rates'

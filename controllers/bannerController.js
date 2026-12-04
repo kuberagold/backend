@@ -28,10 +28,10 @@ const uploadBannerImage = async (req, res, next) => {
 const getPublicBanners = async (req, res, next) => {
   try {
     if (mongoose.connection.readyState === 1) {
-      const banners = await Banner.find({ isActive: true }).sort({ order: 1, createdAt: -1 });
+      const banners = (await Banner.find({ isActive: true }).sort({ order: 1, createdAt: -1 })).filter((b) => liveNow(b));
       return successResponse(res, { message: 'Active banners retrieved', data: banners });
     } else {
-      const banners = memoryStore.banners.filter(b => b.isActive);
+      const banners = memoryStore.banners.filter((b) => liveNow(b));
       return successResponse(res, { message: 'Active banners retrieved', data: banners });
     }
   } catch (error) {
@@ -60,13 +60,15 @@ const createBanner = async (req, res, next) => {
     if (req.body.ctaLink && !safeUrl(req.body.ctaLink)) {
       return errorResponse(res, { statusCode: 400, message: 'Button link must start with / or http(s)://' });
     }
-    const { title, subtitle, badgeText, imageUrl, ctaText, ctaLink, imageStyle = 'dimmed', highlight = '', caption = '' } = pickBannerChanges(req.body);
+    const { title, subtitle, badgeText, imageUrl, ctaText, ctaLink, imageStyle = 'dimmed', highlight = '', caption = '', ...extra } = pickBannerChanges(req.body);
+    // Optional device images and layout (order and isActive are handled below)
+    const { order: _o, isActive: _a, ...optional } = extra;
     const order = Number(req.body.order) || 0;
     const isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : undefined;
 
     if (mongoose.connection.readyState === 1) {
       const banner = await Banner.create({
-        title, subtitle, badgeText, imageUrl, imageStyle, highlight, caption,
+        title, subtitle, badgeText, imageUrl, imageStyle, highlight, caption, ...optional,
         ctaText: ctaText || 'Check Live Rates',
         ctaLink: ctaLink || '/live-rates',
         order: order || 0,
@@ -77,7 +79,7 @@ const createBanner = async (req, res, next) => {
     } else {
       const banner = {
         _id: String(Date.now()),
-        title, subtitle, badgeText, imageUrl, imageStyle, highlight, caption,
+        title, subtitle, badgeText, imageUrl, imageStyle, highlight, caption, ...optional,
         ctaText: ctaText || 'Check Live Rates',
         ctaLink: ctaLink || '/live-rates',
         order: order || 0,
@@ -91,6 +93,107 @@ const createBanner = async (req, res, next) => {
   }
 };
 
+const LAYOUT_CHOICES = {
+  imageFocus: ['', 'left', 'center', 'right'],
+  textPosition: ['', 'center', 'right'],
+  textVertical: ['', 'top', 'bottom'],
+  buttons: ['', 'own', 'none'],
+  overlay: ['', 'none', 'light', 'strong'],
+  titleColor: ['', 'gold', 'goldLight', 'cream', 'navy'],
+  bodyColor: ['', 'white', 'gold', 'cream', 'navy'],
+  titleSize: ['', 'sm', 'lg'],
+  imageFlip: ['', 'x', 'y', 'xy'],
+  titleFont: ['', 'serif'],
+  titleWeight: ['', 'bold', 'medium'],
+  titleItalic: ['', 'italic'],
+  titleCase: ['', 'upper', 'capitalize', 'none'],
+  titleSpacing: ['', 'normal', 'wide'],
+  bodySize: ['', 'sm', 'lg'],
+  textShadow: ['', 'soft', 'strong'],
+  textBox: ['', 'dark', 'glass'],
+};
+
+// Picture adjustments: [min, max, name]; null = standard
+const IMAGE_NUMBERS = {
+  imgBrightness: [50, 150, 'Brightness'],
+  imgContrast: [50, 150, 'Contrast'],
+  imgSaturate: [0, 200, 'Colour strength'],
+  imgWarmth: [0, 100, 'Warm tone'],
+  imgBlur: [0, 10, 'Blur'],
+};
+
+const DEVICES = ['desktop', 'tablet', 'phone'];
+// { desktop: {x, y} | null, tablet: ..., phone: ... }, x and y from 0 to 100
+const pickTextPos = (v) => {
+  if (v === null) return { desktop: null, tablet: null, phone: null };
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('textPos must be an object');
+  return Object.fromEntries(DEVICES.map((d) => {
+    const p = v[d];
+    if (p == null) return [d, null];
+    const [x, y] = [p.x, p.y].map((n) => (typeof n === 'number' ? n : NaN));
+    if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) throw bad(`Text position for ${d} must be two numbers from 0 to 100`);
+    return [d, { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }];
+  }));
+};
+
+// { desktop: {zoom, x, y} | null, ... }: zoom 100 to 300, x and y 0 to 100
+const pickCrop = (v) => {
+  if (v === null) return { desktop: null, tablet: null, phone: null };
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('imageCrop must be an object');
+  return Object.fromEntries(DEVICES.map((d) => {
+    const p = v[d];
+    if (p == null) return [d, null];
+    const [zoom, x, y] = [p.zoom, p.x, p.y].map((n) => (typeof n === 'number' ? n : NaN));
+    if (!(Number.isFinite(zoom) && zoom >= 100 && zoom <= 300) || ![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) {
+      throw bad(`Crop for ${d}: zoom must be 100 to 300, and the position two numbers from 0 to 100`);
+    }
+    return [d, { zoom: Math.round(zoom), x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }];
+  }));
+};
+
+// { desktop: whole number min..max | null, ... }
+const pickPerDevice = (v, min, max, name, field) => {
+  if (v === null) return { desktop: null, tablet: null, phone: null };
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad(`${field} must be an object`);
+  return Object.fromEntries(DEVICES.map((d) => [d, v[d] == null ? null : numberOrNull(typeof v[d] === 'number' ? v[d] : NaN, min, max, `${name} for ${d}`)]));
+};
+const pickTextScale = (v) => pickPerDevice(v, 50, 200, 'Text size', 'textScale');
+
+// { desktop: {w: 25..100, h: 10..100} | null, ... }
+const pickTextFrame = (v) => {
+  if (v === null) return { desktop: null, tablet: null, phone: null };
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('textFrame must be an object');
+  return Object.fromEntries(DEVICES.map((d) => {
+    const p = v[d];
+    if (p == null) return [d, null];
+    const [w, h] = [p.w, p.h].map((n) => (typeof n === 'number' ? n : NaN));
+    if (!(Number.isFinite(w) && w >= 25 && w <= 100 && Number.isFinite(h) && h >= 10 && h <= 100)) {
+      throw bad(`Text box for ${d}: width must be 25 to 100 and height 10 to 100 (percent)`);
+    }
+    return [d, { w: Math.round(w), h: Math.round(h) }];
+  }));
+};
+
+const bad = (message) => Object.assign(new Error(message), { statusCode: 400 });
+
+// A whole number in range, or null for "standard"
+const numberOrNull = (v, min, max, name) => {
+  if (v === null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw bad(`${name} must be a whole number from ${min} to ${max}`);
+  return n;
+};
+const dateOrNull = (v, name) => {
+  if (v === null || v === '') return null;
+  const d = new Date(typeof v === 'string' || typeof v === 'number' ? v : NaN);
+  if (Number.isNaN(d.getTime())) throw bad(`${name} is not a valid date`);
+  return d;
+};
+
+// Shown now: active, and inside its schedule if it has one
+const liveNow = (b, now = new Date()) =>
+  b.isActive && (!b.startsAt || new Date(b.startsAt) <= now) && (!b.endsAt || new Date(b.endsAt) > now);
+
 const BANNER_TEXT_FIELDS = { title: 200, subtitle: 500, badgeText: 80, ctaText: 80, highlight: 80, caption: 120 };
 
 // Links and images must be site paths ("/...") or http(s) URLs: blocks javascript: and data: links
@@ -101,6 +204,19 @@ const pickBannerChanges = (body = {}) => {
   Object.entries(BANNER_TEXT_FIELDS).forEach(([k, max]) => {
     if (typeof body[k] === 'string') out[k] = body[k].trim().slice(0, max);
   });
+  // Optional: an empty value means "not set"
+  ['imageUrlTablet', 'imageUrlMobile'].forEach((k) => {
+    if (body[k] === undefined) return;
+    const u = String(body[k] || '').trim();
+    if (u && !safeUrl(u)) throw Object.assign(new Error('Device images must start with / or http(s)://'), { statusCode: 400 });
+    out[k] = u;
+  });
+  Object.entries(LAYOUT_CHOICES).forEach(([k, allowed]) => {
+    if (body[k] === undefined) return;
+    const v = body[k] ?? '';
+    if (!allowed.includes(v)) throw Object.assign(new Error(`${k} must be one of: ${allowed.filter(Boolean).join(', ')} (or empty)`), { statusCode: 400 });
+    out[k] = v;
+  });
   ['imageUrl', 'ctaLink'].forEach((k) => {
     if (body[k] === undefined) return;
     if (!safeUrl(body[k])) throw Object.assign(new Error(`${k} must start with / or http(s)://`), { statusCode: 400 });
@@ -110,6 +226,19 @@ const pickBannerChanges = (body = {}) => {
     if (!['dimmed', 'full'].includes(body.imageStyle)) throw Object.assign(new Error('imageStyle must be dimmed or full'), { statusCode: 400 });
     out.imageStyle = body.imageStyle;
   }
+  if (body.imageOpacity !== undefined) out.imageOpacity = numberOrNull(body.imageOpacity, 10, 100, 'Image visibility');
+  if (body.durationSec !== undefined) out.durationSec = numberOrNull(body.durationSec, 4, 30, 'Seconds on screen');
+  if (body.startsAt !== undefined) out.startsAt = dateOrNull(body.startsAt, 'Start date');
+  if (body.endsAt !== undefined) out.endsAt = dateOrNull(body.endsAt, 'End date');
+  if (out.startsAt && out.endsAt && out.endsAt <= out.startsAt) throw bad('The end date must be after the start date');
+  if (body.textPos !== undefined) out.textPos = pickTextPos(body.textPos);
+  if (body.textFrame !== undefined) out.textFrame = pickTextFrame(body.textFrame);
+  if (body.heroHeight !== undefined) out.heroHeight = pickPerDevice(body.heroHeight, 300, 1000, 'Slide height', 'heroHeight');
+  if (body.textScale !== undefined) out.textScale = pickTextScale(body.textScale);
+  if (body.imageCrop !== undefined) out.imageCrop = pickCrop(body.imageCrop);
+  Object.entries(IMAGE_NUMBERS).forEach(([k, [min, max, name]]) => {
+    if (body[k] !== undefined) out[k] = numberOrNull(body[k], min, max, name);
+  });
   if (body.order !== undefined) out.order = Number(body.order) || 0;
   if (body.isActive !== undefined) out.isActive = Boolean(body.isActive);
   return out;
