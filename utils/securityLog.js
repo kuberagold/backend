@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const SecurityEvent = require('../models/SecurityEvent');
 const { visitorInfo } = require('./visitorInfo');
+const { notifySecurity } = require('./emailNotify');
 
 // Records unusual activity for the admin "Unusual activity" list. Never throws and never slows
 // the request it describes: callers don't await it, and errors are only logged.
@@ -37,9 +38,12 @@ const record = ({ type, severity = 'medium', req, email = '', user, path = '', d
   )
     .then(async (doc) => {
       // Repeated attempts: raise severity and re-open if someone had marked it reviewed
-      if (escalateAt && doc && doc.count >= escalateAt && doc.severity !== 'high') {
+      const escalated = Boolean(escalateAt && doc && doc.count >= escalateAt && doc.severity !== 'high');
+      if (escalated) {
         await SecurityEvent.updateOne({ _id: doc._id }, { severity: 'high', status: 'open' });
       }
+      // Email the first one this hour, and again if repeats make it serious
+      if (doc && (doc.count === 1 || escalated)) await notifySecurity(doc, { escalated });
       return doc;
     })
     .catch((err) => {

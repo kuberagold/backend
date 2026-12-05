@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Inquiry = require('../models/Inquiry');
 const memoryStore = require('../utils/memoryStore');
 const { notifyBooking } = require('../utils/whatsapp');
+const { notifyNewInquiry, notifyAppointmentChanged } = require('../utils/emailNotify');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const {
   MAX_DAILY_APPOINTMENTS,
@@ -197,8 +198,8 @@ const submitInquiry = async (req, res, next) => {
     }
 
     const inquiry = await saveRecord(buildRecord(v, { source: 'website' }));
-    // Awaited so it finishes before the serverless function stops; it never fails the booking
-    if (inquiry.appointmentDate) await notifyBooking(inquiry);
+    // Awaited so they finish before the serverless function stops; they never fail the booking
+    await Promise.all([inquiry.appointmentDate ? notifyBooking(inquiry) : null, notifyNewInquiry(inquiry)]);
     return successResponse(res, {
       statusCode: 201,
       message: 'Your appointment has been registered successfully! Our counter team is expecting your visit.',
@@ -233,7 +234,7 @@ const createAppointmentByStaff = async (req, res, next) => {
       adminNotes: str(req.body.adminNotes, 2000),
       updatedBy: req.user?._id
     }));
-    await notifyBooking(inquiry);
+    await Promise.all([notifyBooking(inquiry), notifyNewInquiry(inquiry)]);
     return successResponse(res, { statusCode: 201, message: 'Appointment booked', data: inquiry });
   } catch (error) {
     next(error);
@@ -420,9 +421,12 @@ const updateInquiryStatus = async (req, res, next) => {
     if (dbReady()) {
       changes.updatedBy = req.user?._id;
       const inquiry = await Inquiry.findByIdAndUpdate(id, changes, { new: true, runValidators: true }).populate('updatedBy', 'name');
+      await notifyAppointmentChanged(current, inquiry, req.user?.name);
       return successResponse(res, { message: 'Updated', data: inquiry });
     }
+    const before = { ...current };
     Object.assign(current, changes, { updatedAt: new Date() });
+    await notifyAppointmentChanged(before, current, req.user?.name);
     return successResponse(res, { message: 'Updated', data: current });
   } catch (error) {
     next(error);
