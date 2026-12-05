@@ -22,6 +22,8 @@ const noticeSchema = new mongoose.Schema(
     // Optional button, e.g. "Book now" -> /book-valuation
     ctaText: { type: String, trim: true, default: '', maxlength: 40 },
     ctaLink: { type: String, trim: true, default: '', maxlength: 500 },
+    // Optional: clicking the picture or the card opens this link (falls back to ctaLink)
+    clickLink: { type: String, trim: true, default: '', maxlength: 500 },
     startsAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: [true, 'Please set an expiry time'] },
     // once: until the visitor closes it; session: once per browser session; always: on every visit

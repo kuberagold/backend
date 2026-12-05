@@ -31,6 +31,11 @@ const pickNotice = (body = {}, existing = null) => {
     if (l && !safeUrl(l)) return { error: 'Button link must start with / or http(s)://' };
     out.ctaLink = l;
   }
+  if (body.clickLink !== undefined) {
+    const l = str(body.clickLink, 500);
+    if (l && !safeUrl(l)) return { error: 'Click link must start with / or http(s)://' };
+    out.clickLink = l;
+  }
   if (body.frequency !== undefined) {
     if (!FREQUENCIES.includes(body.frequency)) return { error: 'Unknown display frequency' };
     out.frequency = body.frequency;
@@ -93,7 +98,7 @@ const getActiveNotices = async (req, res, next) => {
     let list;
     if (dbReady()) {
       list = await Notice.find({ isActive: true, startsAt: trusted({ $lte: now }), expiresAt: trusted({ $gt: now }) })
-        .select('title message attachment ctaText ctaLink frequency priority expiresAt updatedAt')
+        .select('title message attachment ctaText ctaLink clickLink frequency priority expiresAt updatedAt')
         .sort({ priority: -1, startsAt: -1 })
         .limit(5)
         .lean();
@@ -188,7 +193,7 @@ const createNotice = async (req, res, next) => {
     } else {
       notice = {
         _id: new mongoose.Types.ObjectId().toString(),
-        message: '', ctaText: '', ctaLink: '', frequency: 'session', priority: 0, isActive: true,
+        message: '', ctaText: '', ctaLink: '', clickLink: '', frequency: 'session', priority: 0, isActive: true,
         attachment: { kind: 'none' }, createdAt: new Date(), updatedAt: new Date(), ...data,
       };
       mem().unshift(notice);
