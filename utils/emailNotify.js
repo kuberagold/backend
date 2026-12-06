@@ -10,10 +10,15 @@ const EmailSetting = require('../models/EmailSetting');
 const EmailLog = require('../models/EmailLog');
 const Setting = require('../models/Setting');
 const Branch = require('../models/Branch');
+const Inquiry = require('../models/Inquiry');
+const Visit = require('../models/Visit');
+const SecurityEvent = require('../models/SecurityEvent');
 const { sendMail, config: mailConfig, fromAddress } = require('./mailer');
 
 const SITE_URL = (process.env.PUBLIC_SITE_URL || 'https://www.kuberagoldexchange.com').replace(/\/+$/, '');
 const dbReady = () => mongoose.connection.readyState === 1;
+// sanitizeFilter is on (server.js): operators built here must be marked trusted or they are dropped
+const trusted = (o) => mongoose.trusted(o);
 const SEVERITIES = ['info', 'low', 'medium', 'high'];
 // At most this many unusual-activity emails an hour, so an attack can't flood the inbox
 const SECURITY_EMAILS_PER_HOUR = 20;
@@ -23,6 +28,7 @@ const EVENTS = [
   { key: 'enquiry_new', label: 'New enquiry', help: 'Someone sends an enquiry from the website (not a booking).', customer: true },
   { key: 'appointment_new', label: 'New appointment', help: 'A valuation appointment is booked, on the website or by staff.', customer: true },
   { key: 'appointment_changed', label: 'Appointment updated', help: 'Staff confirm, cancel, complete or reschedule an appointment.', customer: true },
+  { key: 'daily_summary', label: 'Daily summary', help: 'Every morning at 8:00 AM: yesterday’s visitors, bookings, enquiries and security, plus today’s appointments.', summary: true },
   { key: 'security_alert', label: 'Unusual activity', help: 'Failed or blocked logins, request floods, staff sign-ins from a new place or device, and similar.', security: true },
 ];
 const EVENT_KEYS = EVENTS.map((e) => e.key);
@@ -84,7 +90,7 @@ const letter = ({ siteName, heading, greeting, blocks = [], signoff, button, foo
     return `<div style="margin:6px 0 18px;padding:14px 18px;background:#fbf7ea;border-left:4px solid #E8B931;border-radius:8px">
 ${title ? `<div style="font-size:14px;font-weight:800;color:#0B1B3D;margin-bottom:8px">${esc(title)}</div>` : ''}
 <table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;border-collapse:collapse;width:100%">
-${shown.map(([k, v]) => `<tr><td style="padding:4px 14px 4px 0;color:#475569;white-space:nowrap;vertical-align:top">&bull;&nbsp;${esc(k)}:</td><td style="padding:4px 0;font-weight:600;color:#0f172a;white-space:pre-line">${esc(v)}</td></tr>`).join('')}
+${shown.map(([k, v]) => `<tr><td style="padding:4px 14px 4px 0;color:#475569;vertical-align:top;width:42%">&bull;&nbsp;${esc(k)}:</td><td style="padding:4px 0;font-weight:600;color:#0f172a;white-space:pre-line">${esc(v)}</td></tr>`).join('')}
 </table></div>`;
   };
   const body = blocks.filter(Boolean).map((b) => (typeof b === 'string' ? para(b) : details(b))).join('\n');
@@ -112,12 +118,19 @@ const business = async () => {
   return { siteName, team: `${siteName} Team`, phone: s?.contactMobile || s?.contactPhone || '' };
 };
 
-// "Phulchowk ( Head Office )" -> "Phulchowk ( Head Office ), Lalitpur, Pulchowk"
+// Branch -> { text: "Phulchowk ( Head Office ), Lalitpur, Pulchowk", map: Google Maps link }.
+// The map link uses the exact pin when staff set one, then the saved map link, then the address.
 const locationOf = async (branchName) => {
-  if (!branchName) return '';
+  if (!branchName) return { text: '', map: '' };
   const b = dbReady() ? await Branch.findOne({ name: branchName }).lean().catch(() => null) : null;
-  return b?.address && !branchName.includes(b.address) ? `${branchName}, ${b.address}` : branchName;
+  const text = b?.address && !branchName.includes(b.address) ? `${branchName}, ${b.address}` : branchName;
+  const search = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+  let map = search([branchName, b?.address, b?.city, 'Nepal'].filter(Boolean).join(', '));
+  if (Number.isFinite(b?.latitude) && Number.isFinite(b?.longitude)) map = search(`${b.latitude},${b.longitude}`);
+  else if (/^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.|maps\.)?google\.(com|com\.np))\//i.test(b?.mapUrl || '')) map = b.mapUrl;
+  return { text, map };
 };
+const directions = (location) => (location.map ? { text: 'Get Directions on Google Maps', href: location.map } : undefined);
 
 const staffFooter = (biz) => `Sent automatically by the ${esc(biz.siteName)} website. Change who receives these emails in SuperAdmin &rarr; Email Notifications.`;
 const customerFooter = (biz) => `${esc(biz.siteName)}${biz.phone ? ` &middot; ${esc(biz.phone)}` : ''} &middot; <a href="${SITE_URL}" style="color:#64748b">${esc(SITE_URL.replace(/^https?:\/\//, ''))}</a><br>You can reply to this email if you have any question.`;
@@ -140,7 +153,7 @@ const apptRows = (i, location) => [
   ['Appointment Date', longDate(i.appointmentDate)],
   ['Appointment Time', i.appointmentTimeSlot],
   ['Service', serviceOf(i)],
-  ['Location', location],
+  ['Location', location.text],
 ];
 
 // ---------- Sending + log ----------
@@ -198,7 +211,7 @@ const notifyNewInquiry = async (inquiry) => {
         blocks: [
           i.source === 'admin' ? 'A new client appointment has been booked by our staff.' : 'A new client has booked an appointment through our website.',
           `<strong>Appointment Time:</strong> ${esc(apptTime(i))}`,
-          { title: 'Client Details', rows: [...clientRows(i), ['Location', location], ['Booked Via', via], ['Booked On', kathmandu(i.createdAt)]] },
+          { title: 'Client Details', rows: [...clientRows(i), ['Location', location.text], ['Booked Via', via], ['Booked On', kathmandu(i.createdAt)]] },
         ],
         button: { text: 'Open Appointments', href: `${SITE_URL}/admin/appointments` },
         signoff: staffSignoff(biz),
@@ -220,6 +233,7 @@ const notifyNewInquiry = async (inquiry) => {
           'If you need to reschedule or cancel your appointment, please contact our team in advance.',
           `Thank you for trusting ${esc(biz.siteName)}.`,
         ],
+        button: directions(location),
         signoff: customerSignoff(biz),
         footer: customerFooter(biz),
       }),
@@ -288,7 +302,7 @@ const notifyAppointmentChanged = async (before, after, staffName = '') => {
         'An appointment booked through our website has been updated.',
         `<strong>Appointment Time:</strong> ${esc(apptTime(a))}`,
         { title: 'Update Details', rows: [['Change', change], ['Current Status', status], ['Updated By', staffName], ['Updated On', kathmandu()]] },
-        { title: 'Client Details', rows: [...clientRows(a), ['Location', location]] },
+        { title: 'Client Details', rows: [...clientRows(a), ['Location', location.text]] },
       ],
       button: { text: 'Open Appointments', href: `${SITE_URL}/admin/appointments` },
       signoff: staffSignoff(biz),
@@ -318,6 +332,7 @@ const notifyAppointmentChanged = async (before, after, staffName = '') => {
       ...base,
       subject: `Your appointment has been rescheduled - ${biz.siteName}`,
       heading: 'Appointment Rescheduled',
+      button: directions(location),
       blocks: [
         `Thank you for choosing ${esc(biz.siteName)}.`,
         'Your appointment has been rescheduled. Please find your updated appointment details below:',
@@ -332,6 +347,7 @@ const notifyAppointmentChanged = async (before, after, staffName = '') => {
       ...base,
       subject: `Your appointment is confirmed - ${biz.siteName}`,
       heading: 'Appointment Confirmed',
+      button: directions(location),
       blocks: [
         `Thank you for choosing ${esc(biz.siteName)}.`,
         'We are pleased to confirm your appointment. Please find your appointment details below:',
@@ -369,7 +385,7 @@ const notifySecurity = async (event, { escalated = false } = {}) => {
     if (!rule?.enabled || !rule.to.length) return;
     const severity = escalated ? 'high' : event.severity;
     if (SEVERITIES.indexOf(severity) < SEVERITIES.indexOf(rule.minSeverity)) return;
-    const recent = await EmailLog.countDocuments({ event: 'security_alert', createdAt: { $gte: new Date(Date.now() - 3600e3) } });
+    const recent = await EmailLog.countDocuments({ event: 'security_alert', createdAt: trusted({ $gte: new Date(Date.now() - 3600e3) }) });
     if (recent >= SECURITY_EMAILS_PER_HOUR) return;
     const biz = await business();
     const title = SECURITY_TITLES[event.type] || event.type;
@@ -409,9 +425,178 @@ const notifySecurity = async (event, { escalated = false } = {}) => {
   }
 };
 
+// ---------- Daily summary (staff only) ----------
+const nepalYmd = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu' }).format(d);
+const shiftYmd = (ymd, days) => {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+const dayStart = (ymd) => new Date(`${ymd}T00:00:00+05:45`); // midnight in Nepal (UTC+5:45 all year)
+const n = (v) => Number(v || 0).toLocaleString('en-IN');
+// "152 (up 12% on the day before)"
+const withChange = (now, before) => {
+  if (!before) return n(now);
+  const pct = Math.round(((now - before) / before) * 100);
+  return `${n(now)} (${pct === 0 ? 'same as' : pct > 0 ? `up ${pct}% on` : `down ${-pct}% on`} the day before)`;
+};
+const slotStart = (slot) => {
+  const m = String(slot || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+  return m ? ((Number(m[1]) % 12) + (m[3].toUpperCase() === 'PM' ? 12 : 0)) * 60 + Number(m[2]) : 0;
+};
+
+const visitTotals = async (from, to) => {
+  const [row] = await Visit.aggregate([
+    { $match: { startedAt: trusted({ $gte: from, $lt: to }), isBot: trusted({ $ne: true }) } },
+    { $group: { _id: null, sessions: { $sum: 1 }, pageViews: { $sum: '$pageCount' }, visitors: { $addToSet: '$visitorId' }, returning: { $sum: { $cond: ['$returning', 1, 0] } } } },
+    { $project: { _id: 0, sessions: 1, pageViews: 1, returning: 1, visitors: { $size: '$visitors' } } },
+  ]);
+  return row || { sessions: 0, pageViews: 0, visitors: 0, returning: 0 };
+};
+
+const topList = async (from, to, field, limit, unwind) => {
+  const rows = await Visit.aggregate([
+    { $match: { startedAt: trusted({ $gte: from, $lt: to }), isBot: trusted({ $ne: true }) } },
+    ...(unwind ? [{ $unwind: unwind }] : []),
+    { $group: { _id: field, count: { $sum: 1 } } },
+    { $sort: { count: -1 } },
+    { $limit: limit },
+  ]);
+  return rows.map((r) => [r._id || '(direct / unknown)', r.count]);
+};
+
+// Everything for the summary of one Nepal day (default: yesterday)
+const buildDailySummary = async (ymd = shiftYmd(nepalYmd(), -1)) => {
+  const from = dayStart(ymd);
+  const to = dayStart(shiftYmd(ymd, 1));
+  const prevFrom = dayStart(shiftYmd(ymd, -1));
+  const today = shiftYmd(ymd, 1);
+  const inRange = { createdAt: trusted({ $gte: from, $lt: to }) };
+
+  const [traffic, before, bots, pages, places, devices, referrers, newOnes, dayAppts, todayAppts, security, openHigh, mails] = await Promise.all([
+    visitTotals(from, to),
+    visitTotals(prevFrom, from),
+    Visit.countDocuments({ startedAt: trusted({ $gte: from, $lt: to }), isBot: true }),
+    topList(from, to, '$pages.path', 5, '$pages'),
+    topList(from, to, { $cond: [{ $ne: ['$city', ''] }, { $concat: ['$city', ', ', '$countryName'] }, '$countryName'] }, 5),
+    topList(from, to, '$device', 3),
+    topList(from, to, '$referrer', 4),
+    Inquiry.find(inRange).select('appointmentDate source inquiryType').lean(),
+    Inquiry.find({ appointmentDate: ymd }).select('status').lean(),
+    Inquiry.find({ appointmentDate: today, status: trusted({ $nin: ['cancelled', 'no_show'] }) })
+      .select('customerName phone branch appointmentTimeSlot status metal goldDetails').lean(),
+    SecurityEvent.aggregate([
+      { $match: { lastAt: trusted({ $gte: from, $lt: to }), severity: trusted({ $ne: 'info' }) } },
+      { $group: { _id: '$severity', count: { $sum: '$count' } } },
+    ]),
+    SecurityEvent.countDocuments({ status: 'open', severity: 'high' }),
+    EmailLog.aggregate([
+      { $match: { createdAt: trusted({ $gte: from, $lt: to }), audience: trusted({ $ne: 'test' }) } },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const bookings = newOnes.filter((i) => i.appointmentDate);
+  const statusCount = (s) => dayAppts.filter((a) => a.status === s).length;
+  const sev = Object.fromEntries(security.map((r) => [r._id, r.count]));
+  const mail = Object.fromEntries(mails.map((r) => [r._id, r.count]));
+  todayAppts.sort((a, b) => slotStart(a.appointmentTimeSlot) - slotStart(b.appointmentTimeSlot));
+
+  return {
+    ymd, today, traffic, before, bots, pages, places, devices, referrers,
+    bookings: { total: bookings.length, web: bookings.filter((b) => b.source !== 'admin').length, staff: bookings.filter((b) => b.source === 'admin').length },
+    enquiries: newOnes.length - bookings.length,
+    visits: { scheduled: dayAppts.length, completed: statusCount('completed'), noShow: statusCount('no_show'), cancelled: statusCount('cancelled'), open: statusCount('pending') + statusCount('confirmed') },
+    todayAppts,
+    security: { high: sev.high || 0, medium: sev.medium || 0, low: sev.low || 0, openHigh },
+    mail: { sent: mail.sent || 0, failed: mail.failed || 0 },
+  };
+};
+
+const summaryEmail = async (d) => {
+  const biz = await business();
+  const t = d.traffic;
+  const sec = d.security;
+  const devices = d.devices.map(([k, c]) => `${k[0].toUpperCase()}${k.slice(1)} ${Math.round((c / Math.max(1, t.sessions)) * 100)}%`).join(' · ');
+  const todayRows = d.todayAppts.map((a) => [
+    a.appointmentTimeSlot.split(' - ')[0],
+    `${a.customerName} (${a.phone}) - ${a.branch}${a.status === 'pending' ? ' - to confirm' : ''}`,
+  ]);
+  const html = letter({
+    siteName: biz.siteName,
+    heading: 'Daily Activity Summary',
+    greeting: 'Respected Sir,',
+    blocks: [
+      `Here is the website activity summary for <strong>${esc(longDate(d.ymd, true))}</strong>.`,
+      {
+        title: 'Website Traffic',
+        rows: [
+          ['Visitors', withChange(t.visitors, d.before.visitors)],
+          ['Visits', withChange(t.sessions, d.before.sessions)],
+          ['Page Views', n(t.pageViews)],
+          ['Returning Visits', t.sessions ? `${n(t.returning)} (${Math.round((t.returning / t.sessions) * 100)}%)` : ''],
+          ['Devices', devices],
+          ['Bots Filtered Out', d.bots ? n(d.bots) : ''],
+        ],
+      },
+      d.pages.length ? { title: 'Most Viewed Pages', rows: d.pages.map(([p, c]) => [p === '/' ? 'Home page (/)' : p, `${n(c)} views`]) } : '',
+      d.places.length ? { title: 'Visitors From', rows: d.places.map(([p, c]) => [p, `${n(c)} visits`]) } : '',
+      d.referrers.length ? { title: 'How Visitors Arrived', rows: d.referrers.map(([p, c]) => [p, `${n(c)} visits`]) } : '',
+      {
+        title: 'Appointments & Enquiries',
+        rows: [
+          ['New Appointments', `${n(d.bookings.total)}${d.bookings.total ? ` (website ${d.bookings.web}, staff ${d.bookings.staff})` : ''}`],
+          ['New Enquiries', n(d.enquiries)],
+          ['Visits Scheduled That Day', n(d.visits.scheduled)],
+          ['Completed', d.visits.scheduled ? n(d.visits.completed) : ''],
+          ['Did Not Come', d.visits.noShow ? n(d.visits.noShow) : ''],
+          ['Cancelled', d.visits.cancelled ? n(d.visits.cancelled) : ''],
+          ['Not Yet Updated', d.visits.open ? `${n(d.visits.open)} - please mark them completed or did not come` : ''],
+        ],
+      },
+      todayRows.length
+        ? { title: `Today’s Appointments (${longDate(d.today)}) - ${todayRows.length}`, rows: todayRows }
+        : `<strong>Today’s Appointments (${esc(longDate(d.today))}):</strong> none booked yet.`,
+      {
+        title: 'Security',
+        rows: [
+          ['Unusual Activity', sec.high + sec.medium + sec.low ? `${n(sec.high)} high, ${n(sec.medium)} medium, ${n(sec.low)} low` : 'None'],
+          ['High Alerts Still Open', sec.openHigh ? `${n(sec.openHigh)} - please review` : ''],
+        ],
+      },
+      d.mail.sent + d.mail.failed ? { title: 'Emails Sent by the Website', rows: [['Sent', n(d.mail.sent)], ['Failed', d.mail.failed ? `${n(d.mail.failed)} - see Email Notifications` : '']] } : '',
+    ],
+    button: { text: 'Open Admin Dashboard', href: `${SITE_URL}/admin/dashboard` },
+    signoff: staffSignoff(biz),
+    footer: staffFooter(biz),
+  });
+  return { subject: `Daily summary for ${longDate(d.ymd)}: ${n(t.visitors)} visitors, ${n(d.bookings.total)} appointments, ${n(d.enquiries)} enquiries`, html };
+};
+
+// Called by the daily timer. Sends once per Nepal day at most, so repeated calls are harmless.
+const sendDailySummary = async () => {
+  try {
+    if (!mailConfig() || !dbReady()) return { status: 'off' };
+    const rule = (await getRules()).find((r) => r.key === 'daily_summary');
+    if (!rule?.enabled || !rule.to.length) return { status: 'off' };
+    const already = await EmailLog.exists({ event: 'daily_summary', audience: 'staff', status: 'sent', createdAt: trusted({ $gte: dayStart(nepalYmd()) }) });
+    if (already) return { status: 'already sent today' };
+    const mail = await summaryEmail(await buildDailySummary());
+    return deliver({ event: 'daily_summary', audience: 'staff', to: rule.to, cc: rule.cc, bcc: rule.bcc, ...mail });
+  } catch (err) {
+    console.error(`[Email] daily_summary: ${err.message}`);
+    return { status: 'failed', reason: err.message };
+  }
+};
+
 // ---------- Test ----------
 const sendTest = async (key, rule) => {
   const ev = EVENTS.find((e) => e.key === key);
+  // The summary test sends the real summary for yesterday, so staff see what they will get
+  if (key === 'daily_summary') {
+    const mail = await summaryEmail(await buildDailySummary());
+    return deliver({ event: key, audience: 'test', to: rule.to, cc: rule.cc, bcc: rule.bcc, subject: `Test: ${mail.subject}`, html: mail.html });
+  }
   const biz = await business();
   return deliver({
     event: key, audience: 'test', to: rule.to, cc: rule.cc, bcc: rule.bcc,
@@ -433,4 +618,5 @@ const sendTest = async (key, rule) => {
 module.exports = {
   EVENTS, EVENT_KEYS, SEVERITIES, getRules, validEmail,
   notifyNewInquiry, notifyAppointmentChanged, notifySecurity, sendTest,
+  sendDailySummary, buildDailySummary, summaryEmail,
 };

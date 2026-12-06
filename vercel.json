@@ -7,7 +7,8 @@
     }
   },
   "crons": [
-    { "path": "/api/gold-rates/auto-update/tick", "schedule": "30 5 * * *" }
+    { "path": "/api/gold-rates/auto-update/tick", "schedule": "30 5 * * *" },
+    { "path": "/api/email/daily-summary/run", "schedule": "15 2 * * *" }
   ],
   "rewrites": [
     { "source": "/(.*)", "destination": "/api/index.js" }

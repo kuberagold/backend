@@ -3,7 +3,8 @@ const EmailSetting = require('../models/EmailSetting');
 const EmailLog = require('../models/EmailLog');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const { config: mailConfig, fromAddress } = require('../utils/mailer');
-const { EVENTS, EVENT_KEYS, SEVERITIES, getRules, validEmail, sendTest } = require('../utils/emailNotify');
+const crypto = require('crypto');
+const { EVENTS, EVENT_KEYS, SEVERITIES, getRules, validEmail, sendTest, sendDailySummary } = require('../utils/emailNotify');
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const MAX_ADDRESSES = 20;
@@ -98,4 +99,18 @@ const getEmailLogs = async (req, res, next) => {
   }
 };
 
-module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs };
+// GET /api/email/daily-summary/run  (the daily Vercel timer)
+// When CRON_SECRET is set, Vercel sends it as "Authorization: Bearer <secret>" and only that is accepted.
+// Either way it sends at most one summary per Nepal day, to the addresses the superadmin chose.
+const runDailySummary = async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (secret) {
+    const given = Buffer.from(String(req.headers.authorization || ''));
+    const wanted = Buffer.from(`Bearer ${secret}`);
+    if (given.length !== wanted.length || !crypto.timingSafeEqual(given, wanted)) return res.status(401).end();
+  }
+  const result = await sendDailySummary();
+  return res.status(200).json({ status: result.status });
+};
+
+module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs, runDailySummary };
