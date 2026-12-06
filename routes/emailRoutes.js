@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs, runDailySummary } = require('../controllers/emailController');
+const { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs, runDailySummary, sendSummaryNowHandler } = require('../controllers/emailController');
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 const { ROLES } = require('../config/roles');
@@ -15,5 +15,6 @@ router.get('/settings', ...superadmin, getEmailSettings);
 router.put('/settings', ...superadmin, updateEmailSettings);
 router.post('/test', ...superadmin, sendTestEmail);
 router.get('/logs', ...superadmin, getEmailLogs);
+router.post('/daily-summary/send', ...superadmin, sendSummaryNowHandler);
 
 module.exports = router;

@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const emailLogSchema = new mongoose.Schema(
   {
     event: { type: String, required: true },
-    audience: { type: String, enum: ['staff', 'customer', 'test'], default: 'staff' },
+    audience: { type: String, enum: ['staff', 'customer', 'test', 'manual'], default: 'staff' },
     subject: { type: String, default: '' },
     to: [String],
     cc: [String],

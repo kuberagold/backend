@@ -434,11 +434,12 @@ const shiftYmd = (ymd, days) => {
 };
 const dayStart = (ymd) => new Date(`${ymd}T00:00:00+05:45`); // midnight in Nepal (UTC+5:45 all year)
 const n = (v) => Number(v || 0).toLocaleString('en-IN');
+const clockTime = (d) => new Date(d).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kathmandu' });
 // "152 (up 12% on the day before)"
-const withChange = (now, before) => {
+const withChange = (now, before, than = 'the day before') => {
   if (!before) return n(now);
   const pct = Math.round(((now - before) / before) * 100);
-  return `${n(now)} (${pct === 0 ? 'same as' : pct > 0 ? `up ${pct}% on` : `down ${-pct}% on`} the day before)`;
+  return `${n(now)} (${pct === 0 ? 'same as' : pct > 0 ? `up ${pct}% on` : `down ${-pct}% on`} ${than})`;
 };
 const slotStart = (slot) => {
   const m = String(slot || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
@@ -465,17 +466,20 @@ const topList = async (from, to, field, limit, unwind) => {
   return rows.map((r) => [r._id || '(direct / unknown)', r.count]);
 };
 
-// Everything for the summary of one Nepal day (default: yesterday)
+// Everything for the summary of one Nepal day (default: yesterday). For today it covers
+// midnight until now, compared with the same hours of the day before.
 const buildDailySummary = async (ymd = shiftYmd(nepalYmd(), -1)) => {
+  const partial = ymd === nepalYmd();
   const from = dayStart(ymd);
-  const to = dayStart(shiftYmd(ymd, 1));
+  const to = partial ? new Date() : dayStart(shiftYmd(ymd, 1));
   const prevFrom = dayStart(shiftYmd(ymd, -1));
+  const prevTo = new Date(prevFrom.getTime() + (to - from));
   const today = shiftYmd(ymd, 1);
   const inRange = { createdAt: trusted({ $gte: from, $lt: to }) };
 
   const [traffic, before, bots, pages, places, devices, referrers, newOnes, dayAppts, todayAppts, security, openHigh, mails] = await Promise.all([
     visitTotals(from, to),
-    visitTotals(prevFrom, from),
+    visitTotals(prevFrom, prevTo),
     Visit.countDocuments({ startedAt: trusted({ $gte: from, $lt: to }), isBot: true }),
     topList(from, to, '$pages.path', 5, '$pages'),
     topList(from, to, { $cond: [{ $ne: ['$city', ''] }, { $concat: ['$city', ', ', '$countryName'] }, '$countryName'] }, 5),
@@ -491,7 +495,7 @@ const buildDailySummary = async (ymd = shiftYmd(nepalYmd(), -1)) => {
     ]),
     SecurityEvent.countDocuments({ status: 'open', severity: 'high' }),
     EmailLog.aggregate([
-      { $match: { createdAt: trusted({ $gte: from, $lt: to }), audience: trusted({ $ne: 'test' }) } },
+      { $match: { createdAt: trusted({ $gte: from, $lt: to }), audience: trusted({ $nin: ['test', 'manual'] }) } },
       { $group: { _id: '$status', count: { $sum: 1 } } },
     ]),
   ]);
@@ -503,7 +507,7 @@ const buildDailySummary = async (ymd = shiftYmd(nepalYmd(), -1)) => {
   todayAppts.sort((a, b) => slotStart(a.appointmentTimeSlot) - slotStart(b.appointmentTimeSlot));
 
   return {
-    ymd, today, traffic, before, bots, pages, places, devices, referrers,
+    ymd, today, partial, until: to, traffic, before, bots, pages, places, devices, referrers,
     bookings: { total: bookings.length, web: bookings.filter((b) => b.source !== 'admin').length, staff: bookings.filter((b) => b.source === 'admin').length },
     enquiries: newOnes.length - bookings.length,
     visits: { scheduled: dayAppts.length, completed: statusCount('completed'), noShow: statusCount('no_show'), cancelled: statusCount('cancelled'), open: statusCount('pending') + statusCount('confirmed') },
@@ -517,6 +521,8 @@ const summaryEmail = async (d) => {
   const biz = await business();
   const t = d.traffic;
   const sec = d.security;
+  const than = d.partial ? 'the same time yesterday' : 'the day before';
+  const upcoming = d.partial ? 'Tomorrow’s Appointments' : 'Today’s Appointments';
   const devices = d.devices.map(([k, c]) => `${k[0].toUpperCase()}${k.slice(1)} ${Math.round((c / Math.max(1, t.sessions)) * 100)}%`).join(' · ');
   const todayRows = d.todayAppts.map((a) => [
     a.appointmentTimeSlot.split(' - ')[0],
@@ -527,27 +533,29 @@ const summaryEmail = async (d) => {
     heading: 'Daily Activity Summary',
     greeting: 'Respected Sir,',
     blocks: [
-      `Here is the website activity summary for <strong>${esc(longDate(d.ymd, true))}</strong>.`,
+      d.partial
+        ? `Here is the website activity summary for <strong>today, ${esc(longDate(d.ymd, true))}</strong>, from midnight until ${esc(clockTime(d.until))}.`
+        : `Here is the website activity summary for <strong>${esc(longDate(d.ymd, true))}</strong>.`,
       {
         title: 'Website Traffic',
         rows: [
-          ['Visitors', withChange(t.visitors, d.before.visitors)],
-          ['Visits', withChange(t.sessions, d.before.sessions)],
+          ['Visitors', withChange(t.visitors, d.before.visitors, than)],
+          ['Visits', withChange(t.sessions, d.before.sessions, than)],
           ['Page Views', n(t.pageViews)],
           ['Returning Visits', t.sessions ? `${n(t.returning)} (${Math.round((t.returning / t.sessions) * 100)}%)` : ''],
           ['Devices', devices],
           ['Bots Filtered Out', d.bots ? n(d.bots) : ''],
         ],
       },
-      d.pages.length ? { title: 'Most Viewed Pages', rows: d.pages.map(([p, c]) => [p === '/' ? 'Home page (/)' : p, `${n(c)} views`]) } : '',
-      d.places.length ? { title: 'Visitors From', rows: d.places.map(([p, c]) => [p, `${n(c)} visits`]) } : '',
-      d.referrers.length ? { title: 'How Visitors Arrived', rows: d.referrers.map(([p, c]) => [p, `${n(c)} visits`]) } : '',
+      d.pages.length ? { title: 'Most Viewed Pages', rows: d.pages.map(([p, c]) => [p === '/' ? 'Home page (/)' : p, `${n(c)} view${c === 1 ? '' : 's'}`]) } : '',
+      d.places.length ? { title: 'Visitors From', rows: d.places.map(([p, c]) => [p, `${n(c)} visit${c === 1 ? '' : 's'}`]) } : '',
+      d.referrers.length ? { title: 'How Visitors Arrived', rows: d.referrers.map(([p, c]) => [p, `${n(c)} visit${c === 1 ? '' : 's'}`]) } : '',
       {
         title: 'Appointments & Enquiries',
         rows: [
-          ['New Appointments', `${n(d.bookings.total)}${d.bookings.total ? ` (website ${d.bookings.web}, staff ${d.bookings.staff})` : ''}`],
+          [d.partial ? 'New Appointments So Far' : 'New Appointments', `${n(d.bookings.total)}${d.bookings.total ? ` (website ${d.bookings.web}, staff ${d.bookings.staff})` : ''}`],
           ['New Enquiries', n(d.enquiries)],
-          ['Visits Scheduled That Day', n(d.visits.scheduled)],
+          [d.partial ? 'Visits Scheduled Today' : 'Visits Scheduled That Day', n(d.visits.scheduled)],
           ['Completed', d.visits.scheduled ? n(d.visits.completed) : ''],
           ['Did Not Come', d.visits.noShow ? n(d.visits.noShow) : ''],
           ['Cancelled', d.visits.cancelled ? n(d.visits.cancelled) : ''],
@@ -555,8 +563,8 @@ const summaryEmail = async (d) => {
         ],
       },
       todayRows.length
-        ? { title: `Today’s Appointments (${longDate(d.today)}) - ${todayRows.length}`, rows: todayRows }
-        : `<strong>Today’s Appointments (${esc(longDate(d.today))}):</strong> none booked yet.`,
+        ? { title: `${upcoming} (${longDate(d.today)}) - ${todayRows.length}`, rows: todayRows }
+        : `<strong>${upcoming} (${esc(longDate(d.today))}):</strong> none booked yet.`,
       {
         title: 'Security',
         rows: [
@@ -570,7 +578,8 @@ const summaryEmail = async (d) => {
     signoff: staffSignoff(biz),
     footer: staffFooter(biz),
   });
-  return { subject: `Daily summary for ${longDate(d.ymd)}: ${n(t.visitors)} visitors, ${n(d.bookings.total)} appointments, ${n(d.enquiries)} enquiries`, html };
+  const label = d.partial ? `Summary so far today (${longDate(d.ymd)}, until ${clockTime(d.until)})` : `Daily summary for ${longDate(d.ymd)}`;
+  return { subject: `${label}: ${n(t.visitors)} visitors, ${n(d.bookings.total)} appointments, ${n(d.enquiries)} enquiries`, html };
 };
 
 // Called by the daily timer. Sends once per Nepal day at most, so repeated calls are harmless.
@@ -587,6 +596,14 @@ const sendDailySummary = async () => {
     console.error(`[Email] daily_summary: ${err.message}`);
     return { status: 'failed', reason: err.message };
   }
+};
+
+// "Send now" from the admin page: today so far, or yesterday, to the addresses given.
+// Logged as a manual send, so the 8:00 AM email still goes out.
+const sendSummaryNow = async (rule, day = 'today') => {
+  const ymd = day === 'yesterday' ? shiftYmd(nepalYmd(), -1) : nepalYmd();
+  const mail = await summaryEmail(await buildDailySummary(ymd));
+  return deliver({ event: 'daily_summary', audience: 'manual', to: rule.to, cc: rule.cc, bcc: rule.bcc, ...mail });
 };
 
 // ---------- Test ----------
@@ -618,5 +635,5 @@ const sendTest = async (key, rule) => {
 module.exports = {
   EVENTS, EVENT_KEYS, SEVERITIES, getRules, validEmail,
   notifyNewInquiry, notifyAppointmentChanged, notifySecurity, sendTest,
-  sendDailySummary, buildDailySummary, summaryEmail,
+  sendDailySummary, sendSummaryNow, buildDailySummary, summaryEmail,
 };

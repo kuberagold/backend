@@ -4,7 +4,7 @@ const EmailLog = require('../models/EmailLog');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const { config: mailConfig, fromAddress } = require('../utils/mailer');
 const crypto = require('crypto');
-const { EVENTS, EVENT_KEYS, SEVERITIES, getRules, validEmail, sendTest, sendDailySummary } = require('../utils/emailNotify');
+const { EVENTS, EVENT_KEYS, SEVERITIES, getRules, validEmail, sendTest, sendDailySummary, sendSummaryNow } = require('../utils/emailNotify');
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const MAX_ADDRESSES = 20;
@@ -99,6 +99,23 @@ const getEmailLogs = async (req, res, next) => {
   }
 };
 
+// POST /api/email/daily-summary/send  { day: 'today' | 'yesterday', to, cc, bcc }
+const sendSummaryNowHandler = async (req, res, next) => {
+  try {
+    if (!mailConfig()) return errorResponse(res, { statusCode: 400, message: 'Email is not set up on the server yet.' });
+    if (!dbReady()) return errorResponse(res, { statusCode: 503, message: 'Database is not connected.' });
+    const day = req.body?.day === 'yesterday' ? 'yesterday' : 'today';
+    const current = (await getRules()).find((r) => r.key === 'daily_summary');
+    const r = cleanRule({ ...req.body, enabled: true }, current);
+    if (r.error) return errorResponse(res, { statusCode: 400, message: r.error });
+    const result = await sendSummaryNow(r.value, day);
+    if (result.status !== 'sent') return errorResponse(res, { statusCode: 502, message: result.reason || 'The summary was not sent.' });
+    return successResponse(res, { message: `${day === 'today' ? "Today's summary so far" : "Yesterday's summary"} sent to ${r.value.to.join(', ')}` });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // GET /api/email/daily-summary/run  (the daily Vercel timer)
 // When CRON_SECRET is set, Vercel sends it as "Authorization: Bearer <secret>" and only that is accepted.
 // Either way it sends at most one summary per Nepal day, to the addresses the superadmin chose.
@@ -113,4 +130,4 @@ const runDailySummary = async (req, res) => {
   return res.status(200).json({ status: result.status });
 };
 
-module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs, runDailySummary };
+module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs, runDailySummary, sendSummaryNowHandler };
