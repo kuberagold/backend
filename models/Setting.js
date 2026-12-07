@@ -54,6 +54,8 @@ const settingSchema = new mongoose.Schema(
     // WhatsApp numbers (+977...) that get an alert for each new website booking or enquiry.
     // Not public: only read with .select('+whatsappStaffNumbers')
     whatsappStaffNumbers: { type: [String], default: [], select: false },
+    // WhatsApp numbers (+977...) of the director and admins who get the daily report at 8:00 AM
+    whatsappSummaryNumbers: { type: [String], default: [], select: false },
     // Which approved template each automatic WhatsApp message uses, e.g. { appointment_confirmed: 427 }.
     // Set in Admin > WhatsApp > Templates; a key that is missing here falls back to .env, 0 means off.
     whatsappTemplateIds: { type: Map, of: Number, default: undefined },

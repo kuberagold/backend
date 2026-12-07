@@ -133,7 +133,10 @@ const runDailySummary = async (req, res) => {
     .catch((err) => ({ status: 'failed', reason: err.message }));
   // ...and yesterday's delivered / failed answers onto the inbox messages
   const delivery = await wa.syncDeliveryStatus().catch((err) => ({ status: 'failed', reason: err.message }));
-  return res.status(200).json({ status: result.status, whatsappReminders: reminders, whatsappDelivery: delivery });
+  // ...and yesterday's report on WhatsApp for the director and admins (after the sync, so its
+  // delivered / failed counts are up to date)
+  const report = await wa.sendDailyReport().catch((err) => ({ status: 'failed', reason: err.message }));
+  return res.status(200).json({ status: result.status, whatsappReminders: reminders, whatsappDelivery: delivery, whatsappReport: report });
 };
 
 module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs, runDailySummary, sendSummaryNowHandler };

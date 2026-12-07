@@ -27,6 +27,10 @@ router.get('/campaigns/:id/logs', ...staff, t.campaignLogs);
 router.get('/delivery-logs', ...staff, t.deliveryLogs);
 router.post('/delivery-sync', ...staff, t.syncDelivery);
 router.put('/staff-numbers', ...superadmin, c.setStaffNumbers);
+// Daily report for the director and admins
+router.put('/summary-numbers', ...superadmin, c.setSummaryNumbers);
+router.get('/daily-report', ...staff, c.getDailyReport);
+router.post('/daily-report/send', ...superadmin, c.sendDailyReportNow);
 router.post('/send-message', ...staff, c.sendMessage);
 router.get('/users', ...staff, c.getUsers);
 router.get('/messages-summary', ...staff, c.getSummary);

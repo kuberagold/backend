@@ -38,6 +38,10 @@ const TEMPLATES = {
   visit_thank_you: { env: 'AAKASH_WA_TPL_THANK_YOU', label: 'Thank you after a completed visit', to: 'customer', vars: ['Customer name', 'Review or feedback link'] },
   enquiry_received: { env: 'AAKASH_WA_TPL_ENQUIRY', label: 'Enquiry received', to: 'customer', vars: ['Customer name'] },
   staff_new_booking: { env: 'AAKASH_WA_TPL_STAFF_BOOKING', label: 'Staff alert: new booking or enquiry', to: 'staff', vars: ['Customer name', 'Customer phone', 'Branch', 'Date', 'Time slot'] },
+  daily_report: {
+    env: 'AAKASH_WA_TPL_DAILY_REPORT', label: 'Daily report for the director and admins (8:00 AM)', to: 'staff',
+    vars: ['Date', 'Website visitors', 'New enquiries', 'New appointments', 'Answered so far', 'Enquiries waiting for a reply', 'WhatsApp chats waiting for a reply', 'WhatsApp messages received', 'WhatsApp messages sent', 'WhatsApp messages failed', 'Visits completed', 'Did not come', 'Appointments today'],
+  },
 };
 
 const dbReady = () => mongoose.connection.readyState === 1;
@@ -122,7 +126,7 @@ const prettyDate = (ymd) => {
 };
 
 const settings = async () => (dbReady()
-  ? (await Setting.findOne().select('+whatsappStaffNumbers').lean()) || {}
+  ? (await Setting.findOne().select('+whatsappStaffNumbers +whatsappSummaryNumbers').lean()) || {}
   : memoryStore.settings || {});
 const contactNumber = async () => {
   const s = await settings();
@@ -373,7 +377,55 @@ const sendAppointmentReminders = async () => {
   return { status: 'done', sent, due: due.length };
 };
 
+// ---- Daily report for the director and admins ----
+// The numbers for one Nepal day (default yesterday), in the order of TEMPLATES.daily_report.vars.
+// Website numbers come from the email summary; the rest are counted here.
+const NPT = '+05:45';
+const nepalYmd = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu' }).format(d);
+const shiftYmd = (ymd, days) => new Date(Date.parse(`${ymd}T00:00:00Z`) + days * 864e5).toISOString().slice(0, 10);
+const buildDailyReport = async (ymd = shiftYmd(nepalYmd(), -1)) => {
+  const Inquiry = require('../models/Inquiry');
+  const { buildDailySummary } = require('./emailNotify');
+  const from = new Date(`${ymd}T00:00:00${NPT}`);
+  const to = new Date(`${shiftYmd(ymd, 1)}T00:00:00${NPT}`);
+  const inDay = trusted({ $gte: from, $lt: to });
+  const [d, newOnes, waitingEnquiries, waitingChats, received, sent, failed] = await Promise.all([
+    buildDailySummary(ymd),
+    Inquiry.find({ createdAt: inDay }).select('status').lean(),
+    Inquiry.countDocuments({ status: 'pending' }),
+    WhatsappAudience.countDocuments({ unreadCount: trusted({ $gt: 0 }) }),
+    WhatsappMessage.countDocuments({ direction: 'in', createdAt: inDay }),
+    WhatsappMessage.countDocuments({ direction: 'out', createdAt: inDay, status: trusted({ $in: ['queued', 'sent', 'delivered', 'read'] }) }),
+    WhatsappMessage.countDocuments({ direction: 'out', createdAt: inDay, status: 'failed' }),
+  ]);
+  const answered = newOnes.filter((i) => i.status !== 'pending').length;
+  const values = [
+    prettyDate(ymd), d.traffic?.visitors || 0, d.enquiries, d.bookings.total, `${answered} of ${newOnes.length}`,
+    waitingEnquiries, waitingChats, received, sent, failed, d.visits.completed, d.visits.noShow, d.todayAppts.length,
+  ].map(String);
+  return { ymd, values };
+};
+
+// Sends the report to the numbers saved in Admin > WhatsApp. Once per Nepal day from the
+// morning timer; "Send now" (force) sends again. Returns { status, sent?, reason? }.
+const sendDailyReport = async ({ force = false } = {}) => {
+  if (!dbReady() || !account() || !(await templateId('daily_report'))) return { status: 'off' };
+  const numbers = ((await settings()).whatsappSummaryNumbers || []).slice(0, 10);
+  if (!numbers.length) return { status: 'off', reason: 'No numbers for the daily report' };
+  if (!force) {
+    const already = await WhatsappMessage.exists({
+      template: 'daily_report', direction: 'out', status: trusted({ $ne: 'failed' }), createdAt: trusted({ $gte: new Date(`${nepalYmd()}T00:00:00${NPT}`) }),
+    });
+    if (already) return { status: 'already sent today' };
+  }
+  const { values } = await buildDailyReport();
+  const results = await Promise.all(numbers.map((n) => safely('Daily report', () => sendTemplate('daily_report', n, values))));
+  const sent = results.filter((r) => r?.status === 'sent').length;
+  return sent ? { status: 'sent', sent } : { status: 'failed', reason: results.find((r) => r?.reason)?.reason || 'Not sent' };
+};
+
 module.exports = {
+  buildDailyReport, sendDailyReport,
   TEMPLATES, templateStatus, templateChoice, account, gateway, gw, sendCampaign, syncDeliveryStatus,
   sendTemplate, sendAppointmentConfirmation, notifyBooking, notifyEnquiry, notifyStaff, notifyNewSubmission,
   notifyAppointmentUpdate, sendAppointmentReminders,

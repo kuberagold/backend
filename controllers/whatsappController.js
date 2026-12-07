@@ -18,7 +18,7 @@ const WhatsappReminder = require('../models/WhatsappReminder');
 const User = require('../models/User');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const { str, isId } = require('../utils/contentHelpers');
-const { account, templateStatus, toE164, nepalMobile, audienceFor } = require('../utils/whatsapp');
+const { account, templateStatus, toE164, nepalMobile, audienceFor, TEMPLATES, buildDailyReport, sendDailyReport } = require('../utils/whatsapp');
 
 const trusted = (obj) => mongoose.trusted(obj);
 const dbReady = () => mongoose.connection.readyState === 1;
@@ -76,7 +76,7 @@ const reminderOut = (r) => ({
 // ---------- GET /whatsapp/status : what is switched on ----------
 const getStatus = async (req, res, next) => {
   try {
-    const s = dbReady() ? await Setting.findOne().select('+whatsappStaffNumbers').lean() : null;
+    const s = dbReady() ? await Setting.findOne().select('+whatsappStaffNumbers +whatsappSummaryNumbers').lean() : null;
     return successResponse(res, {
       data: {
         enabled: Boolean(account()),
@@ -86,13 +86,15 @@ const getStatus = async (req, res, next) => {
         webhookProtected: Boolean(process.env.WHATSAPP_WEBHOOK_TOKEN),
         templates: await templateStatus(),
         staffNumbers: s?.whatsappStaffNumbers || [],
+        summaryNumbers: s?.whatsappSummaryNumbers || [],
       },
     });
   } catch (error) { next(error); }
 };
 
 // PUT /whatsapp/staff-numbers { numbers: ["98XXXXXXXX", ...] } : who gets new-booking alerts
-const setStaffNumbers = async (req, res, next) => {
+// PUT /whatsapp/summary-numbers { numbers } : who gets the daily report (director, admins)
+const saveNumbers = (field, label) => async (req, res, next) => {
   try {
     if (needDb(res)) return;
     const list = Array.isArray(req.body?.numbers) ? req.body.numbers.slice(0, 10) : null;
@@ -103,8 +105,30 @@ const setStaffNumbers = async (req, res, next) => {
       if (!np) return errorResponse(res, { statusCode: 400, message: `"${str(n, 30)}" is not a Nepali mobile number (98XXXXXXXX).` });
       if (!numbers.includes(`+977${np}`)) numbers.push(`+977${np}`);
     }
-    await Setting.findOneAndUpdate({}, { $set: { whatsappStaffNumbers: numbers } }, { upsert: true, setDefaultsOnInsert: true });
-    return successResponse(res, { message: 'Staff alert numbers saved', data: { staffNumbers: numbers } });
+    await Setting.findOneAndUpdate({}, { $set: { [field]: numbers } }, { upsert: true, setDefaultsOnInsert: true });
+    return successResponse(res, { message: `${label} saved`, data: { staffNumbers: numbers, numbers } });
+  } catch (error) { next(error); }
+};
+const setStaffNumbers = saveNumbers('whatsappStaffNumbers', 'Staff alert numbers');
+const setSummaryNumbers = saveNumbers('whatsappSummaryNumbers', 'Daily report numbers');
+
+// GET /whatsapp/daily-report : yesterday's report as it would be sent
+const getDailyReport = async (req, res, next) => {
+  try {
+    if (needDb(res)) return;
+    const r = await buildDailyReport();
+    return successResponse(res, { data: { ymd: r.ymd, rows: TEMPLATES.daily_report.vars.map((label, i) => ({ label, value: r.values[i] })) } });
+  } catch (error) { next(error); }
+};
+
+// POST /whatsapp/daily-report/send : send yesterday's report now to the saved numbers
+const sendDailyReportNow = async (req, res, next) => {
+  try {
+    if (needDb(res)) return;
+    const r = await sendDailyReport({ force: true });
+    if (r.status === 'sent') return successResponse(res, { message: `Daily report sent to ${r.sent} number(s).` });
+    const why = r.status === 'off' ? (r.reason || 'Choose an approved template for the daily report in the Templates tab first.') : r.reason;
+    return errorResponse(res, { statusCode: r.status === 'off' ? 400 : 502, message: `Not sent: ${why}` });
   } catch (error) { next(error); }
 };
 
@@ -349,6 +373,6 @@ const receiveWebhook = async (req, res) => {
 };
 
 module.exports = {
-  getStatus, setStaffNumbers, sendMessage, getUsers, getMessages, getAssistants, assignAssistant,
+  getStatus, setStaffNumbers, setSummaryNumbers, getDailyReport, sendDailyReportNow, sendMessage, getUsers, getMessages, getAssistants, assignAssistant,
   createReminder, getReminders, updateReminder, deleteReminder, getSummary, markRead, receiveWebhook,
 };
