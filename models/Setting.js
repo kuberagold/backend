@@ -51,6 +51,9 @@ const settingSchema = new mongoose.Schema(
     },
     // Internal: the starting FAQs have been loaded once (see controllers/faqController.js)
     faqsSeeded: { type: Boolean, default: false, select: false },
+    // WhatsApp numbers (+977...) that get an alert for each new website booking or enquiry.
+    // Not public: only read with .select('+whatsappStaffNumbers')
+    whatsappStaffNumbers: { type: [String], default: [], select: false },
     defaultCurrency: { type: String, default: 'NPR' },
     paymentMethods: { type: String, default: 'Bank Transfer & Account Payee Cheque (No cash payments)' },
     marqueeNotice: {

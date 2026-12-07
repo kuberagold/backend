@@ -127,7 +127,10 @@ const runDailySummary = async (req, res) => {
     if (given.length !== wanted.length || !crypto.timingSafeEqual(given, wanted)) return res.status(401).end();
   }
   const result = await sendDailySummary();
-  return res.status(200).json({ status: result.status });
+  // Same morning timer: WhatsApp reminders for today's appointments (never blocks the summary)
+  const reminders = await require('../utils/whatsapp').sendAppointmentReminders()
+    .catch((err) => ({ status: 'failed', reason: err.message }));
+  return res.status(200).json({ status: result.status, whatsappReminders: reminders });
 };
 
 module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getEmailLogs, runDailySummary, sendSummaryNowHandler };

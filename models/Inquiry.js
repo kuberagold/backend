@@ -101,6 +101,8 @@ const inquirySchema = new mongoose.Schema(
       }, { _id: false }),
       select: false
     },
+    // When the WhatsApp reminder for this appointment went out (sent at most once)
+    whatsappReminderSentAt: { type: Date, default: null },
     // Staff member who last changed status, notes or schedule
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,

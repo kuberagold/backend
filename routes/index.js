@@ -17,6 +17,8 @@ const emailRoutes = require('./emailRoutes');
 const blocklistRoutes = require('./blocklistRoutes');
 const faqRoutes = require('./faqRoutes');
 const reviewRoutes = require('./reviewRoutes');
+const whatsappRoutes = require('./whatsappRoutes');
+const webhookRoutes = require('./webhookRoutes');
 
 // Mount routes
 router.use('/auth', authRoutes);
@@ -35,5 +37,7 @@ router.use('/email', emailRoutes);
 router.use('/blocklist', blocklistRoutes);
 router.use('/faqs', faqRoutes);
 router.use('/reviews', reviewRoutes);
+router.use('/whatsapp', whatsappRoutes);
+router.use('/webhooks', webhookRoutes);
 
 module.exports = router;
