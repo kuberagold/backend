@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Blog = require('../models/Blog');
 const memoryStore = require('../utils/memoryStore');
+const { requestRebuild } = require('../utils/rebuildSite');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 
 const generateSlug = (title) => {
@@ -92,6 +93,7 @@ const createBlog = async (req, res, next) => {
         publishedAt: status === 'published' ? new Date() : null,
         createdBy: req.user?._id
       });
+      await requestRebuild();
       return successResponse(res, { statusCode: 201, message: 'Blog created successfully', data: blog });
     } else {
       const blog = {
@@ -133,6 +135,7 @@ const updateBlog = async (req, res, next) => {
     if (mongoose.connection.readyState === 1) {
       const updated = await Blog.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true });
       if (!updated) return errorResponse(res, { statusCode: 404, message: 'Blog not found' });
+      await requestRebuild();
       return successResponse(res, { message: 'Blog updated successfully', data: updated });
     } else {
       const blog = memoryStore.blogs.find(b => b._id === req.params.id);
@@ -153,6 +156,7 @@ const deleteBlog = async (req, res, next) => {
     } else {
       memoryStore.blogs = memoryStore.blogs.filter(b => b._id !== req.params.id);
     }
+    await requestRebuild();
     return successResponse(res, { message: 'Blog deleted successfully' });
   } catch (error) {
     next(error);

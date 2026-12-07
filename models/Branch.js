@@ -5,6 +5,9 @@ const branchSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     city: { type: String, required: true, trim: true },
     address: { type: String, required: true, trim: true },
+    // Nearby landmark that helps people find the shop, e.g. "Opposite Pulchowk Campus gate"
+    landmark: { type: String, default: '', trim: true },
+    postalCode: { type: String, default: '', trim: true },
     phone: { type: String, default: '', trim: true },
     mobile: { type: String, default: '', trim: true },
     whatsapp: { type: String, default: '', trim: true },

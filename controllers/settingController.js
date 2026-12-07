@@ -3,6 +3,8 @@ const Setting = require('../models/Setting');
 const memoryStore = require('../utils/memoryStore');
 const { successResponse } = require('../utils/apiResponse');
 const { getBranches } = require('./branchController');
+const { requestRebuild } = require('../utils/rebuildSite');
+const { BANNER_FILE } = require('../utils/usedFiles');
 
 // Fields the SuperAdmin settings form may change (anything else in the body is ignored)
 const EDITABLE = [
@@ -11,7 +13,46 @@ const EDITABLE = [
   'logoUrl', 'defaultCurrency', 'paymentMethods',
   'marqueeNotice', 'disclaimer'
 ];
-const SOCIAL = ['facebook', 'instagram', 'tiktok', 'youtube'];
+const SOCIAL = ['facebook', 'instagram', 'tiktok', 'youtube', 'x', 'linkedin'];
+const BUSINESS_TEXT = { legalName: 150, panNumber: 30, registrationNumber: 60, areasServed: 300 };
+const BUSINESS_URL = ['googleBusinessUrl', 'googleReviewUrl'];
+const GALLERY_KINDS = ['shop', 'xrf', 'team', 'other'];
+const HTTPS = /^https:\/\/[^\s"'<>]+$/i;
+const badRequest = (message) => Object.assign(new Error(message), { statusCode: 400 });
+
+// Photos must be files uploaded to this site (/notices/file/<id>) or https links
+const pickGallery = (list) => {
+  if (!Array.isArray(list)) throw badRequest('Photos must be a list.');
+  if (list.length > 30) throw badRequest('Up to 30 photos.');
+  return list.map((p) => {
+    const url = String(p?.url || '').trim();
+    if (!BANNER_FILE.test(url) && !HTTPS.test(url)) throw badRequest('Each photo must be an uploaded image.');
+    return {
+      url: url.slice(0, 500),
+      caption: String(p.caption || '').trim().slice(0, 200),
+      captionNe: String(p.captionNe || '').trim().slice(0, 200),
+      kind: GALLERY_KINDS.includes(p.kind) ? p.kind : 'shop'
+    };
+  });
+};
+
+const pickBusiness = (b, out) => {
+  if (!b || typeof b !== 'object') return;
+  Object.entries(BUSINESS_TEXT).forEach(([k, max]) => {
+    if (b[k] !== undefined) out[`business.${k}`] = String(b[k]).trim().slice(0, max);
+  });
+  BUSINESS_URL.forEach((k) => {
+    if (b[k] === undefined) return;
+    const u = String(b[k]).trim();
+    if (u && !HTTPS.test(u)) throw badRequest('Google links must start with https://');
+    out[`business.${k}`] = u.slice(0, 500);
+  });
+  if (b.establishedYear !== undefined) {
+    const y = b.establishedYear === '' || b.establishedYear === null ? null : Number(b.establishedYear);
+    if (y !== null && (!Number.isInteger(y) || y < 1900 || y > new Date().getFullYear())) throw badRequest('Enter the year the business started, e.g. 2023.');
+    out['business.establishedYear'] = y;
+  }
+};
 
 const pickSettings = (body = {}) => {
   const out = {};
@@ -27,6 +68,8 @@ const pickSettings = (body = {}) => {
       out[`socialLinks.${k}`] = u === '' || /^https?:\/\//i.test(u) ? u.slice(0, 500) : '';
     });
   }
+  pickBusiness(body.business, out);
+  if (body.gallery !== undefined) out.gallery = pickGallery(body.gallery);
   if (out.logoUrl !== undefined && out.logoUrl !== '' && !/^https?:\/\//i.test(out.logoUrl) && !/^\/(?!\/)/.test(out.logoUrl)) {
     delete out.logoUrl;
   }
@@ -59,11 +102,13 @@ const updateSettings = async (req, res, next) => {
     if (mongoose.connection.readyState === 1) {
       const current = await loadSettings();
       const settings = await Setting.findByIdAndUpdate(current._id, { $set: changes }, { new: true, runValidators: true });
+      await requestRebuild();
       return successResponse(res, { message: 'Site settings updated', data: settings });
     }
     Object.entries(changes).forEach(([k, v]) => {
-      if (k.startsWith('socialLinks.')) {
-        memoryStore.settings.socialLinks = { ...(memoryStore.settings.socialLinks || {}), [k.split('.')[1]]: v };
+      if (k.startsWith('socialLinks.') || k.startsWith('business.')) {
+        const [group, field] = k.split('.');
+        memoryStore.settings[group] = { ...(memoryStore.settings[group] || {}), [field]: v };
       } else {
         memoryStore.settings[k] = v;
       }

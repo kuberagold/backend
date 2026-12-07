@@ -2,11 +2,12 @@ const mongoose = require('mongoose');
 const Branch = require('../models/Branch');
 const memoryStore = require('../utils/memoryStore');
 const { locate, inNepal } = require('../utils/mapLocation');
+const { requestRebuild } = require('../utils/rebuildSite');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 
 const isDb = () => mongoose.connection.readyState === 1;
 
-const EDITABLE = ['name', 'city', 'address', 'phone', 'mobile', 'whatsapp', 'email', 'hours', 'services', 'mapUrl', 'image', 'isHeadOffice', 'isActive', 'displayOrder'];
+const EDITABLE = ['name', 'city', 'address', 'landmark', 'postalCode', 'phone', 'mobile', 'whatsapp', 'email', 'hours', 'services', 'mapUrl', 'image', 'isHeadOffice', 'isActive', 'displayOrder'];
 
 // Keep only known fields and normalise types
 const pickBranch = (body = {}) => {
@@ -109,6 +110,7 @@ const createBranch = async (req, res, next) => {
       memoryStore.branches.push(branch);
     }
     if (branch.isHeadOffice) await clearOtherHeadOffices(branch.id);
+    await requestRebuild();
     return successResponse(res, { statusCode: 201, message: 'Branch created', data: branch });
   } catch (error) {
     next(error);
@@ -128,6 +130,7 @@ const updateBranch = async (req, res, next) => {
     }
     if (!branch) return errorResponse(res, { statusCode: 404, message: 'Branch not found' });
     if (branch.isHeadOffice) await clearOtherHeadOffices(branch.id);
+    await requestRebuild();
     return successResponse(res, { message: 'Branch updated', data: branch });
   } catch (error) {
     next(error);
@@ -157,6 +160,7 @@ const deleteBranch = async (req, res, next) => {
       if (i >= 0) removed = memoryStore.branches.splice(i, 1)[0];
     }
     if (!removed) return errorResponse(res, { statusCode: 404, message: 'Branch not found' });
+    await requestRebuild();
     return successResponse(res, { message: 'Branch deleted', data: { id: req.params.id } });
   } catch (error) {
     next(error);

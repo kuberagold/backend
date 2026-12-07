@@ -22,8 +22,35 @@ const settingSchema = new mongoose.Schema(
       facebook: { type: String, default: '' },
       instagram: { type: String, default: '' },
       tiktok: { type: String, default: '' },
-      youtube: { type: String, default: '' }
+      youtube: { type: String, default: '' },
+      x: { type: String, default: '' },
+      linkedin: { type: String, default: '' }
     },
+    // Company facts shown on the About page and footer, and given to Google in the structured data.
+    // Blank fields are simply not shown.
+    business: {
+      legalName: { type: String, default: '' },
+      panNumber: { type: String, default: '' },
+      registrationNumber: { type: String, default: '' },
+      establishedYear: { type: Number, default: null },
+      // Google Business Profile (Maps) link, and the link that opens "Write a review"
+      googleBusinessUrl: { type: String, default: '' },
+      googleReviewUrl: { type: String, default: '' },
+      // Places customers come from, comma-separated, e.g. "Lalitpur, Kathmandu, Bhaktapur"
+      areasServed: { type: String, default: '' }
+    },
+    // Real photos of the shop, the XRF machine and the team (About page and Google's business data)
+    gallery: {
+      type: [{
+        url: { type: String, required: true },
+        caption: { type: String, default: '' },
+        captionNe: { type: String, default: '' },
+        kind: { type: String, enum: ['shop', 'xrf', 'team', 'other'], default: 'shop' }
+      }],
+      default: []
+    },
+    // Internal: the starting FAQs have been loaded once (see controllers/faqController.js)
+    faqsSeeded: { type: Boolean, default: false, select: false },
     defaultCurrency: { type: String, default: 'NPR' },
     paymentMethods: { type: String, default: 'Bank Transfer & Account Payee Cheque (No cash payments)' },
     marqueeNotice: {

@@ -15,6 +15,8 @@ const apiKeyRoutes = require('./apiKeyRoutes');
 const goldNewsRoutes = require('./goldNewsRoutes');
 const emailRoutes = require('./emailRoutes');
 const blocklistRoutes = require('./blocklistRoutes');
+const faqRoutes = require('./faqRoutes');
+const reviewRoutes = require('./reviewRoutes');
 
 // Mount routes
 router.use('/auth', authRoutes);
@@ -31,5 +33,7 @@ router.use('/api-keys', apiKeyRoutes);
 router.use('/gold-news', goldNewsRoutes);
 router.use('/email', emailRoutes);
 router.use('/blocklist', blocklistRoutes);
+router.use('/faqs', faqRoutes);
+router.use('/reviews', reviewRoutes);
 
 module.exports = router;
