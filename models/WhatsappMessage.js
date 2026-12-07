@@ -33,6 +33,8 @@ const whatsappMessageSchema = new mongoose.Schema(
 whatsappMessageSchema.index({ messageId: 1 }, { unique: true, partialFilterExpression: { messageId: { $type: 'string' } } });
 whatsappMessageSchema.index({ audience: 1, createdAt: -1 });
 whatsappMessageSchema.index({ direction: 1, readByStaff: 1 });
+// Delivery status from the gateway logs is matched by campaign ID
+whatsappMessageSchema.index({ campaignId: 1 }, { partialFilterExpression: { campaignId: { $gt: '' } } });
 
 module.exports = mongoose.model('WhatsappMessage', whatsappMessageSchema);
 module.exports.STATUSES = STATUSES;

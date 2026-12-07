@@ -84,7 +84,7 @@ const getStatus = async (req, res, next) => {
         assistantsAvailable: false,
         notAvailableReason: NOT_YET,
         webhookProtected: Boolean(process.env.WHATSAPP_WEBHOOK_TOKEN),
-        templates: templateStatus(),
+        templates: await templateStatus(),
         staffNumbers: s?.whatsappStaffNumbers || [],
       },
     });

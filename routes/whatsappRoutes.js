@@ -3,6 +3,7 @@
 const express = require('express');
 const router = express.Router();
 const c = require('../controllers/whatsappController');
+const t = require('../controllers/whatsappTemplatesController');
 const { authenticateToken } = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/roleMiddleware');
 const { ROLES } = require('../config/roles');
@@ -11,6 +12,20 @@ const staff = [authenticateToken, authorize(ROLES.ADMIN, ROLES.SUPERADMIN)];
 const superadmin = [authenticateToken, authorize(ROLES.SUPERADMIN)];
 
 router.get('/status', ...staff, c.getStatus);
+
+// Templates (create, edit, delete and choosing them for the automatic messages: superadmin)
+router.get('/templates', ...staff, t.listTemplates);
+router.post('/templates', ...superadmin, t.createTemplate);
+router.put('/templates/:id', ...superadmin, t.updateTemplate);
+router.post('/templates/:id/link', ...superadmin, t.linkTemplate);
+router.delete('/templates/:id', ...superadmin, t.deleteTemplate);
+router.put('/template-map', ...superadmin, t.setTemplateMap);
+// Sending an approved template, campaigns and delivery logs
+router.post('/campaigns', ...staff, t.createCampaign);
+router.get('/campaigns', ...staff, t.listCampaigns);
+router.get('/campaigns/:id/logs', ...staff, t.campaignLogs);
+router.get('/delivery-logs', ...staff, t.deliveryLogs);
+router.post('/delivery-sync', ...staff, t.syncDelivery);
 router.put('/staff-numbers', ...superadmin, c.setStaffNumbers);
 router.post('/send-message', ...staff, c.sendMessage);
 router.get('/users', ...staff, c.getUsers);

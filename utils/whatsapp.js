@@ -2,8 +2,9 @@
 // Docs: https://developers.aakashdial.com/docs/whatsapp/intro
 //
 // Each message is a Meta-approved template sent as a one-recipient campaign
-// (POST /whatsapp/api/v2/campaigns). A template is used only when its ID is set in .env, so
-// each one can be switched on when Meta approves it:
+// (POST /whatsapp/api/v2/campaigns). Each message uses the template chosen in
+// Admin > WhatsApp > Templates, or else the ID in .env / Vercel, so each one can be switched on
+// when Meta approves it:
 //
 //   key                      env variable                  variables, in this order ({{1}}, {{2}} ...)
 //   appointment_confirmed    AAKASH_WA_TEMPLATE_ID         name, branch, date, time slot, branch phone
@@ -27,14 +28,16 @@ const memoryStore = require('./memoryStore');
 const DEFAULT_GATEWAY = 'https://gateway.setbots.com';
 const SITE_URL = (process.env.PUBLIC_SITE_URL || 'https://www.kuberagoldexchange.com').replace(/\/+$/, '');
 
+// vars: what the website puts in {{1}}, {{2}} ... in this order. A template used for the message
+// must have exactly this many variables.
 const TEMPLATES = {
-  appointment_confirmed: { env: 'AAKASH_WA_TEMPLATE_ID', label: 'Appointment confirmed', to: 'customer' },
-  appointment_rescheduled: { env: 'AAKASH_WA_TPL_RESCHEDULED', label: 'Appointment rescheduled', to: 'customer' },
-  appointment_cancelled: { env: 'AAKASH_WA_TPL_CANCELLED', label: 'Appointment cancelled', to: 'customer' },
-  appointment_reminder: { env: 'AAKASH_WA_TPL_REMINDER', label: 'Appointment reminder (morning of the visit)', to: 'customer' },
-  visit_thank_you: { env: 'AAKASH_WA_TPL_THANK_YOU', label: 'Thank you after a completed visit', to: 'customer' },
-  enquiry_received: { env: 'AAKASH_WA_TPL_ENQUIRY', label: 'Enquiry received', to: 'customer' },
-  staff_new_booking: { env: 'AAKASH_WA_TPL_STAFF_BOOKING', label: 'Staff alert: new booking or enquiry', to: 'staff' },
+  appointment_confirmed: { env: 'AAKASH_WA_TEMPLATE_ID', label: 'Appointment confirmed', to: 'customer', vars: ['Customer name', 'Branch', 'Date', 'Time slot', 'Our phone number'] },
+  appointment_rescheduled: { env: 'AAKASH_WA_TPL_RESCHEDULED', label: 'Appointment rescheduled', to: 'customer', vars: ['Customer name', 'Branch', 'New date', 'New time slot'] },
+  appointment_cancelled: { env: 'AAKASH_WA_TPL_CANCELLED', label: 'Appointment cancelled', to: 'customer', vars: ['Customer name', 'Date', 'Time slot', 'Our phone number'] },
+  appointment_reminder: { env: 'AAKASH_WA_TPL_REMINDER', label: 'Appointment reminder (morning of the visit)', to: 'customer', vars: ['Customer name', 'Branch', 'Time slot', 'Map link'] },
+  visit_thank_you: { env: 'AAKASH_WA_TPL_THANK_YOU', label: 'Thank you after a completed visit', to: 'customer', vars: ['Customer name', 'Review or feedback link'] },
+  enquiry_received: { env: 'AAKASH_WA_TPL_ENQUIRY', label: 'Enquiry received', to: 'customer', vars: ['Customer name'] },
+  staff_new_booking: { env: 'AAKASH_WA_TPL_STAFF_BOOKING', label: 'Staff alert: new booking or enquiry', to: 'staff', vars: ['Customer name', 'Customer phone', 'Branch', 'Date', 'Time slot'] },
 };
 
 const dbReady = () => mongoose.connection.readyState === 1;
@@ -51,20 +54,51 @@ const account = () => {
   if (String(env.WHATSAPP_ENABLED).toLowerCase() === 'false') return null;
   return key && appId ? { key, appId } : null;
 };
-const templateId = (name) => {
+// The template each automatic message uses: chosen in Admin > WhatsApp > Templates (saved in
+// settings), otherwise the .env / Vercel setting. 0 in settings means "off" even if .env has one.
+const templateChoice = async (name) => {
+  const saved = dbReady() ? (await Setting.findOne().select('whatsappTemplateIds').lean())?.whatsappTemplateIds || {} : {};
+  if (Object.prototype.hasOwnProperty.call(saved, name)) {
+    const id = Number(saved[name]);
+    return { id: id > 0 ? id : null, source: 'admin' };
+  }
   const id = Number(process.env[TEMPLATES[name]?.env]);
-  return id > 0 ? id : null;
+  return { id: id > 0 ? id : null, source: id > 0 ? 'env' : '' };
 };
-// Kept for the existing callers: the confirmation template's settings, or null
-const config = () => {
-  const acc = account();
-  const id = templateId('appointment_confirmed');
-  return acc && id ? { ...acc, templateId: id } : null;
-};
+const templateId = async (name) => (await templateChoice(name)).id;
 // Which templates are ready to send (for the admin page)
-const templateStatus = () => {
+const templateStatus = async () => {
   const on = Boolean(account());
-  return Object.entries(TEMPLATES).map(([key, t]) => ({ key, label: t.label, to: t.to, env: t.env, ready: on && Boolean(templateId(key)) }));
+  return Promise.all(Object.entries(TEMPLATES).map(async ([key, t]) => {
+    const { id, source } = await templateChoice(key);
+    return { key, label: t.label, to: t.to, env: t.env, vars: t.vars, templateId: id, source, ready: on && Boolean(id) };
+  }));
+};
+
+// One call to the gateway. The key goes in Authorization as it is (with "Bearer " the gateway
+// answers 401). Answers { ok, status, body, message } and never throws for HTTP errors.
+const gw = async (method, path, { query = {}, body, timeout = 15000, fetchImpl = fetch } = {}) => {
+  const acc = account();
+  if (!acc) return { ok: false, status: 0, body: {}, message: 'WhatsApp is not set up (API key and App ID).' };
+  const q = new URLSearchParams({ app_id: acc.appId });
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
+  let res;
+  try {
+    res = await fetchImpl(`${gateway()}/whatsapp/api/v2/${path}?${q}`, {
+      method,
+      headers: { Authorization: acc.key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeout),
+    });
+  } catch (err) {
+    return { ok: false, status: 0, body: {}, message: `Could not reach the WhatsApp gateway (${err.name === 'TimeoutError' ? 'timed out' : err.message}).` };
+  }
+  const data = await res.json().catch(() => ({}));
+  const e = data?.error;
+  const details = Array.isArray(e?.details) ? e.details.map((d) => d.message).join('; ') : '';
+  const message = details || (typeof e === 'string' ? e : e?.message) || data?.message || data?.data?.message || `Gateway answered ${res.status}`;
+  const ok = res.ok && data?.success !== false && data?.data?.status !== 'error';
+  return { ok, status: res.status, body: data, message: String(message).slice(0, 300) };
 };
 
 // Nepali mobile numbers only (98xxxxxxxx / 97xxxxxxxx / 96xxxxxxxx), with or without 977 in front
@@ -120,7 +154,7 @@ const preview = (name, values) => `[${TEMPLATES[name]?.label || name}] ${values.
 // Sends one template message. Returns { status: 'sent' | 'off' | 'skipped' | 'failed', reason? }
 const sendTemplate = async (name, phone, values, { recipientName = '', inquiryId = null, fetchImpl = fetch } = {}) => {
   const acc = account();
-  const id = templateId(name);
+  const id = acc ? await templateId(name) : null;
   if (!acc || !id) return { status: 'off' };
   const np = nepalMobile(phone);
   if (!np) return { status: 'skipped', reason: 'Not a Nepali mobile number' };
@@ -149,30 +183,100 @@ const sendTemplate = async (name, phone, values, { recipientName = '', inquiryId
     return { status: 'skipped', reason: 'Customer opted out (STOP)' };
   }
 
-  const res = await fetchImpl(`${gateway()}/whatsapp/api/v2/campaigns?app_id=${encodeURIComponent(acc.appId)}`, {
-    method: 'POST',
-    // The gateway wants the key as it is: with "Bearer " in front it answers 401 (checked 2026-12-07)
-    headers: { Authorization: acc.key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: `${name} ${String(inquiryId || '').slice(-8)} ${new Date().toISOString().slice(0, 16)}`.replace(/\s+/g, ' ').trim(),
-      recipients: [{ country_code: '977', phone_number: np }],
-      template_id: id,
-      message: [{ type: 'body', parameters: values.map((v) => ({ type: 'text', text: String(v || '-').slice(0, 200) })) }],
-      // No start_date_time: the gateway refuses null ("must be a string") and sends at once without it
-      timezone: 'Asia/Kathmandu',
+  const r = await gw('POST', 'campaigns', {
+    body: campaignBody({
+      name: `${name} ${String(inquiryId || '').slice(-8)} ${new Date().toISOString().slice(0, 16)}`,
+      numbers: [np], templateId: id, values,
     }),
-    signal: AbortSignal.timeout(8000),
+    timeout: 8000, fetchImpl,
   });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || body.success === false) {
-    const reason = `${res.status} ${body.message || ''}`.trim();
+  if (!r.ok) {
+    const reason = `${r.status} ${r.message}`.trim();
     await log('failed', { error: reason.slice(0, 300) });
     return { status: 'failed', reason };
   }
-  // The campaign ID, when the gateway returns one, links this entry to its delivery logs
-  const ref = body.data?.campaign_id || body.data?.id || body.data?._id || body.campaign_id || body.id;
-  await log('queued', ref ? { campaignId: String(ref).slice(0, 100) } : {});
+  const ref = campaignRef(r.body);
+  await log('queued', ref ? { campaignId: ref } : {});
   return { status: 'sent' };
+};
+
+// The campaign request (docs: "Create a new campaign"). No start_date_time: the gateway refuses
+// null ("must be a string") and sends at once without it, like the docs' examples.
+const campaignBody = ({ name, numbers, templateId: id, values = [] }) => ({
+  name: String(name).replace(/\s+/g, ' ').trim().slice(0, 120),
+  recipients: numbers.map((np) => ({ country_code: '977', phone_number: np })),
+  template_id: Number(id),
+  ...(values.length ? { message: [{ type: 'body', parameters: values.map((v) => ({ type: 'text', text: String(v || '-').slice(0, 200) })) }] } : {}),
+  timezone: 'Asia/Kathmandu',
+});
+// The campaign ID the gateway returns (data.campaign_id): it links our log to its delivery logs
+const campaignRef = (body) => {
+  const ref = body?.data?.campaign_id ?? body?.data?.id ?? body?.campaign_id ?? body?.id;
+  return ref === undefined || ref === null ? '' : String(ref).slice(0, 100);
+};
+
+// Staff sending an approved template from the admin page to up to 50 numbers at once.
+// templateText: the template's body, to show the message with its values in the inbox.
+const sendCampaign = async ({ templateId: id, templateName = '', templateText = '', numbers, values = [], userId = null }) => {
+  const list = [...new Set(numbers.map(nepalMobile).filter(Boolean))];
+  if (!list.length) return { ok: false, message: 'No Nepali mobile numbers to send to.' };
+  // People who replied STOP are left out
+  const optedOut = dbReady()
+    ? new Set((await WhatsappAudience.find({ phoneNumber: trusted({ $in: list.map((n) => `+977${n}`) }), optedOut: true }).select('phoneNumber').lean()).map((a) => a.phoneNumber))
+    : new Set();
+  const send = list.filter((n) => !optedOut.has(`+977${n}`));
+  if (!send.length) return { ok: false, message: 'Everyone on the list has replied STOP.' };
+  const r = await gw('POST', 'campaigns', { body: campaignBody({ name: `admin ${templateName || id} ${new Date().toISOString().slice(0, 16)}`, numbers: send, templateId: id, values }) });
+  const ref = r.ok ? campaignRef(r.body) : '';
+  const text = (templateText ? values.reduce((t, v, i) => t.split(`{{${i + 1}}}`).join(String(v)), templateText) : `[${templateName || `Template ${id}`}] ${values.join(' · ')}`).slice(0, 4096);
+  if (dbReady()) {
+    for (const n of send) {
+      try {
+        const audience = await audienceFor(`+977${n}`);
+        await WhatsappMessage.create({
+          audience: audience._id, direction: 'out', messageType: 'template', template: templateName || String(id), message: text,
+          destination: `+977${n}`, source: process.env.WHATSAPP_SOURCE_PHONE_NUMBER || '', status: r.ok ? 'queued' : 'failed',
+          error: r.ok ? '' : r.message, campaignId: ref, sentBy: userId,
+        });
+        await WhatsappAudience.updateOne({ _id: audience._id }, { $set: { lastMessageAt: new Date(), lastMessage: text.slice(0, 300) } });
+      } catch (err) {
+        console.error('[WhatsApp] Could not log message:', err.message);
+      }
+    }
+  }
+  return r.ok
+    ? { ok: true, campaignId: ref, sent: send.length, skipped: list.length - send.length }
+    : { ok: false, message: r.message, status: r.status };
+};
+
+// Delivery status from the gateway's delivery logs (docs: "Get message delivery logs"), copied
+// onto our messages by campaign ID and number. No webhook needed. Looks at the last few days.
+const LOG_STATUS = { pending: 'queued', drafted: 'queued', queued: 'queued', processing: 'queued', delivered: 'delivered', failed: 'failed', refunded: 'failed' };
+const syncDeliveryStatus = async ({ days = 3, pages = 3 } = {}) => {
+  if (!dbReady() || !account()) return { status: 'off', updated: 0 };
+  const from = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+  let updated = 0;
+  let checked = 0;
+  for (let page = 1; page <= pages; page++) {
+    const r = await gw('GET', 'campaigns/logs', { query: { from, page, limit: 100 } });
+    if (!r.ok) return { status: 'failed', updated, reason: r.message };
+    const rows = r.body?.data?.results || [];
+    for (const l of rows) {
+      const status = LOG_STATUS[l.status_label];
+      const to = toE164(`${l.country_code || '977'}${l.recipient_number || ''}`);
+      // Our messages start as queued, so only a final answer (delivered / failed) changes anything
+      if (!status || status === 'queued' || !l.campaign_id || !to) continue;
+      checked++;
+      const error = status === 'failed' ? String(l.response?.message || l.response?.error || 'Not delivered').slice(0, 300) : '';
+      const u = await WhatsappMessage.updateMany(
+        { direction: 'out', campaignId: String(l.campaign_id), destination: to, status: trusted({ $nin: [status, 'read'] }) },
+        { $set: { status, error } },
+      );
+      updated += u.modifiedCount || 0;
+    }
+    if (rows.length < 100 || page >= (r.body?.data?.last_page || 1)) break;
+  }
+  return { status: 'done', updated, checked };
 };
 
 // Never lets a WhatsApp problem reach the caller
@@ -236,7 +340,7 @@ const sendReminder = async (appt) => {
 // One message to each staff number set in the admin WhatsApp page
 const notifyStaff = (inquiry) => safely('Staff alert', async () => {
   const i = plain(inquiry);
-  if (!account() || !templateId('staff_new_booking')) return { status: 'off' };
+  if (!account() || !(await templateId('staff_new_booking'))) return { status: 'off' };
   const numbers = ((await settings()).whatsappStaffNumbers || []).slice(0, 10);
   const values = [i.customerName, i.phone, i.branch || '-', i.appointmentDate ? prettyDate(i.appointmentDate) : 'Enquiry', i.appointmentTimeSlot || '-'];
   const results = await Promise.all(numbers.map((n) => sendTemplate('staff_new_booking', n, values, { inquiryId: i._id }).catch((e) => ({ status: 'failed', reason: e.message }))));
@@ -253,7 +357,7 @@ const notifyNewSubmission = (inquiry) => Promise.all([
 // Today's open appointments (Nepal date) that have not had their reminder. Called by the
 // morning timer; at most 40 a run, 5 at a time, so it fits the serverless time limit.
 const sendAppointmentReminders = async () => {
-  if (!dbReady() || !account() || !templateId('appointment_reminder')) return { status: 'off', sent: 0 };
+  if (!dbReady() || !account() || !(await templateId('appointment_reminder'))) return { status: 'off', sent: 0 };
   const Inquiry = require('../models/Inquiry');
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu' }).format(new Date());
   const due = await Inquiry.find({ appointmentDate: today, status: trusted({ $in: ['pending', 'confirmed'] }), whatsappReminderSentAt: null })
@@ -270,7 +374,7 @@ const sendAppointmentReminders = async () => {
 };
 
 module.exports = {
-  TEMPLATES, templateStatus, account, config, gateway,
+  TEMPLATES, templateStatus, templateChoice, account, gateway, gw, sendCampaign, syncDeliveryStatus,
   sendTemplate, sendAppointmentConfirmation, notifyBooking, notifyEnquiry, notifyStaff, notifyNewSubmission,
   notifyAppointmentUpdate, sendAppointmentReminders,
   nepalMobile, toE164, prettyDate, audienceFor,
