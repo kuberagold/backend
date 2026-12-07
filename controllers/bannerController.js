@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Banner = require('../models/Banner');
 const memoryStore = require('../utils/memoryStore');
+const { requestRebuild } = require('../utils/rebuildSite');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const { saveFile, deleteOrphans, sniff } = require('../utils/noticeFiles');
 const { usedFileIds } = require('../utils/usedFiles');
@@ -75,6 +76,7 @@ const createBanner = async (req, res, next) => {
         isActive: isActive !== undefined ? isActive : true,
         createdBy: req.user?._id
       });
+      await requestRebuild();
       return successResponse(res, { statusCode: 201, message: 'Banner created successfully', data: banner });
     } else {
       const banner = {
@@ -251,6 +253,7 @@ const updateBanner = async (req, res, next) => {
       if (!mongoose.isValidObjectId(req.params.id)) return errorResponse(res, { statusCode: 404, message: 'Banner not found' });
       const updated = await Banner.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true });
       if (!updated) return errorResponse(res, { statusCode: 404, message: 'Banner not found' });
+      await requestRebuild();
       return successResponse(res, { message: 'Banner updated', data: updated });
     } else {
       const banner = memoryStore.banners.find(b => b._id === req.params.id);
@@ -271,6 +274,7 @@ const deleteBanner = async (req, res, next) => {
     } else {
       memoryStore.banners = memoryStore.banners.filter(b => b._id !== req.params.id);
     }
+    await requestRebuild();
     return successResponse(res, { message: 'Banner deleted successfully' });
   } catch (error) {
     next(error);
