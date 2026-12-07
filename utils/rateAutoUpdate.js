@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const GoldRate = require('../models/GoldRate');
 const RateAutoUpdate = require('../models/RateAutoUpdate');
 const { CONVERSIONS } = require('../config/constants');
+const { requestRebuild } = require('./rebuildSite');
 
 // Publishes the day's FENEGOSIDA gold and silver rates automatically.
 // From 10:30 Nepal time: one attempt every 5 minutes, at most 10 a day, ending at the first success.
@@ -91,6 +92,8 @@ const publish = async ({ goldTola, gold10Gram, silverTola, silver10Gram }, previ
   });
   // New rate first, then retire the old ones, so the website is never without a current rate
   await GoldRate.updateMany({ isCurrent: true, _id: trusted({ $ne: doc._id }) }, { $set: { isCurrent: false } });
+  // The website shows today's rate built into its pages: rebuild them with the new one
+  await requestRebuild();
 };
 
 const rateExistsToday = (day) => GoldRate.exists({ rateDate: trusted({ $gte: midnightOf(day) }) });

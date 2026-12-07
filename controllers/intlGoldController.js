@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const IntlGoldPrice = require('../models/IntlGoldPrice');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
+const { requestRebuild } = require('../utils/rebuildSite');
 
 // International gold price history (USD / troy ounce).
 // The live spot price comes from gold-api.com (no key; its terms allow commercial use). It is asked
@@ -200,6 +201,7 @@ const setManualPrice = async (req, res, next) => {
       { upsert: true, new: true, setDefaultsOnInsert: true }
     ).lean();
     invalidateManual();
+    await requestRebuild(); // the chart's copy built into the website
     return successResponse(res, {
       statusCode: 201,
       message: `International gold price for ${day} saved. It is live on the website.`,
@@ -228,6 +230,7 @@ const deleteManualPrice = async (req, res, next) => {
     }
     invalidateManual();
     cache = { at: 0, points: null };
+    await requestRebuild(); // the chart's copy built into the website
     const feedBack = entry.feedPrice || (day === dayKey(new Date()) && !isWeekend(new Date()));
     return successResponse(res, {
       message: feedBack

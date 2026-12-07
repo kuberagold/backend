@@ -3,6 +3,7 @@ const GoldRate = require('../models/GoldRate');
 const memoryStore = require('../utils/memoryStore');
 const { CONVERSIONS } = require('../config/constants');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
+const { requestRebuild } = require('../utils/rebuildSite');
 
 const getLatestRates = async (req, res, next) => {
   try {
@@ -289,6 +290,8 @@ const updateDailyRate = async (req, res, next) => {
         isCurrent: true,
         updatedBy: req.user?._id
       });
+      // The website shows today's rate built into its pages: rebuild them with the new one
+      await requestRebuild();
 
       return successResponse(res, {
         statusCode: 201,
