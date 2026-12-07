@@ -5,6 +5,7 @@ const {
   submitInquiry,
   createAppointmentByStaff,
   getAllInquiries,
+  getInquiryDetails,
   getInquiryStats,
   updateInquiryStatus,
   deleteInquiry
@@ -23,6 +24,7 @@ router.post('/', submitInquiry);
 router.get('/stats', ...staff, getInquiryStats);
 router.post('/staff-booking', ...staff, createAppointmentByStaff);
 router.get('/', ...staff, getAllInquiries);
+router.get('/:id/details', ...staff, getInquiryDetails);
 router.put('/:id', ...staff, updateInquiryStatus);
 router.delete('/:id', ...staff, deleteInquiry);
 

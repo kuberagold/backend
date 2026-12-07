@@ -77,6 +77,30 @@ const inquirySchema = new mongoose.Schema(
       enum: ['website', 'admin'],
       default: 'website'
     },
+    // Website submissions only: where the form was sent from, to spot and block spam.
+    // Location is approximate (from the network address). Hidden from list queries; see the details endpoint.
+    submittedFrom: {
+      type: new mongoose.Schema({
+        ip: String,
+        country: String,
+        countryName: String,
+        region: String,
+        city: String,
+        latitude: Number,
+        longitude: Number,
+        device: String,
+        browser: String,
+        os: String,
+        userAgent: String,
+        isBot: Boolean,
+        visitorId: String, // random id kept in the visitor's browser (same as the Visitors page)
+        sessionId: String,
+        page: String, // page the form was sent from
+        language: String,
+        timezone: String,
+      }, { _id: false }),
+      select: false
+    },
     // Staff member who last changed status, notes or schedule
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,

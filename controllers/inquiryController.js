@@ -4,6 +4,11 @@ const memoryStore = require('../utils/memoryStore');
 const { notifyBooking } = require('../utils/whatsapp');
 const { notifyNewInquiry, notifyAppointmentChanged } = require('../utils/emailNotify');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
+const { visitorInfo } = require('../utils/visitorInfo');
+const { findBlock, normalize } = require('../utils/blocklist');
+const BlockedEntry = require('../models/BlockedEntry');
+const Visit = require('../models/Visit');
+const Setting = require('../models/Setting');
 const {
   MAX_DAILY_APPOINTMENTS,
   APPOINTMENT_TIME_SLOTS,
@@ -189,6 +194,26 @@ const submitInquiry = async (req, res, next) => {
     const v = checked.value;
     v.branch = v.branch || 'Head Office';
 
+    // Where it was sent from (for the staff details view), and the block list
+    const visit = req.body.visit && typeof req.body.visit === 'object' ? req.body.visit : {};
+    const id = (x) => (typeof x === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(x) ? x : '');
+    const info = visitorInfo(req);
+    const submittedFrom = {
+      ip: info.ip, country: info.country, countryName: info.countryName, region: info.region, city: info.city,
+      latitude: info.latitude, longitude: info.longitude, device: info.device, browser: info.browser, os: info.os,
+      userAgent: info.userAgent, isBot: info.isBot, visitorId: id(visit.visitorId), sessionId: id(visit.sessionId),
+      page: str(visit.page, 200), language: str(visit.language, 20), timezone: str(visit.timezone, 60),
+    };
+    const blocked = await findBlock({ ip: info.ip, phone: v.phone, email: v.email, device: submittedFrom.visitorId });
+    if (blocked) {
+      const s = dbReady() ? await Setting.findOne().select('contactMobile contactPhone').lean() : null;
+      const call = s?.contactMobile || s?.contactPhone;
+      return errorResponse(res, {
+        statusCode: 403,
+        message: `We could not accept this request online.${call ? ` Please call us on ${call}.` : ' Please call or visit our branch.'}`,
+      });
+    }
+
     if (v.inquiryType === APPOINTMENT || v.appointmentDate) {
       if (!v.appointmentDate || !v.appointmentTimeSlot) {
         return errorResponse(res, { statusCode: 400, message: 'Both appointment date and 30-minute time slot are required for valuation bookings.' });
@@ -197,7 +222,8 @@ const submitInquiry = async (req, res, next) => {
       if (problem) return errorResponse(res, { statusCode: 400, message: problem });
     }
 
-    const inquiry = await saveRecord(buildRecord(v, { source: 'website' }));
+    const inquiry = await saveRecord(buildRecord(v, { source: 'website', submittedFrom }));
+    if (inquiry.toObject) { inquiry.submittedFrom = undefined; } else { delete inquiry.submittedFrom; } // not sent back to the visitor
     // Awaited so they finish before the serverless function stops; they never fail the booking
     await Promise.all([inquiry.appointmentDate ? notifyBooking(inquiry) : null, notifyNewInquiry(inquiry)]);
     return successResponse(res, {
@@ -296,6 +322,43 @@ const getAllInquiries = async (req, res, next) => {
 
     if (kind === 'appointments') list = [...list].sort(scheduleOrder);
     return successResponse(res, { message: 'Inquiries fetched successfully', data: list });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ---------- Admin: one submission in full, with where it came from and spam signals ----------
+const getInquiryDetails = async (req, res, next) => {
+  try {
+    if (!dbReady()) {
+      const doc = memoryStore.inquiries.find((i) => String(i._id) === req.params.id);
+      return doc ? successResponse(res, { message: 'Details', data: { inquiry: doc, from: doc.submittedFrom || null, related: {}, visit: null, blocks: [] } })
+        : errorResponse(res, { statusCode: 404, message: 'Not found' });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) return errorResponse(res, { statusCode: 404, message: 'Not found' });
+    const inquiry = await Inquiry.findById(req.params.id).select('+submittedFrom').populate('updatedBy', 'name').lean();
+    if (!inquiry) return errorResponse(res, { statusCode: 404, message: 'Not found' });
+    const from = inquiry.submittedFrom || null;
+
+    // Other submissions from the same phone, network address or browser in the last 90 days
+    const since = trusted({ $gte: new Date(Date.now() - 90 * 24 * 3600 * 1000) });
+    const others = (filter) => Inquiry.find({ ...filter, _id: trusted({ $ne: inquiry._id }), createdAt: since })
+      .select('customerName phone inquiryType appointmentDate status createdAt').sort({ createdAt: -1 }).limit(20).lean();
+    const phoneTail = normalize('phone', inquiry.phone);
+    const [byPhone, byIp, byDevice, visit, blocks] = await Promise.all([
+      phoneTail.length >= 7 ? others({ phone: new RegExp(`${phoneTail}$`) }) : [],
+      from?.ip ? others({ 'submittedFrom.ip': from.ip }) : [],
+      from?.visitorId ? others({ 'submittedFrom.visitorId': from.visitorId }) : [],
+      from?.sessionId ? Visit.findOne({ sessionId: from.sessionId }).select('landingPage referrer pages pageCount screen language siteLanguage timezone startedAt returning flags').lean() : null,
+      BlockedEntry.find({ $or: [
+        { kind: 'phone', value: phoneTail },
+        { kind: 'email', value: normalize('email', inquiry.email) },
+        ...(from?.ip ? [{ kind: 'ip', value: normalize('ip', from.ip) }] : []),
+        ...(from?.visitorId ? [{ kind: 'device', value: from.visitorId }] : []),
+      ] }).lean(),
+    ]);
+    delete inquiry.submittedFrom;
+    return successResponse(res, { message: 'Details', data: { inquiry, from, related: { byPhone, byIp, byDevice }, visit, blocks } });
   } catch (error) {
     next(error);
   }
@@ -456,6 +519,7 @@ module.exports = {
   submitInquiry,
   createAppointmentByStaff,
   getAllInquiries,
+  getInquiryDetails,
   getInquiryStats,
   updateInquiryStatus,
   deleteInquiry
