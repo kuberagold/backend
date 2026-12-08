@@ -20,6 +20,30 @@ const framePoint = new mongoose.Schema({
   h: { type: Number, min: 10, max: 100, required: true },
 }, { _id: false });
 
+// Size of each text and button in percent (null = 100, standard), the same on every device.
+// Groups multiply the single items: text (all text), buttons (whole buttons), buttonText (the words
+// on every button). Each button has its own size and its own text size (<key>Text).
+const ELEMENT_SIZE_KEYS = [
+  'text', 'badge', 'title', 'subtitle', 'highlight', 'caption',
+  'buttons', 'buttonText',
+  ...['own', 'sellGold', 'sellSilver', 'rates', 'book', 'branches', 'contact'].flatMap((k) => [k, `${k}Text`]),
+];
+// Buttons a device does not show, and the most rows of buttons it allows (null = standard: 2 on
+// computers and tablets, 3 on phones); extra buttons are then hidden automatically (HeroSlider)
+const BUTTON_IDS = ['own', 'sellGold', 'sellSilver', 'rates', 'book', 'branches', 'contact'];
+const hiddenList = { type: [{ type: String, enum: BUTTON_IDS }], default: [] };
+
+// Own words for a button (empty = the standard words)
+const buttonLabels = new mongoose.Schema(
+  Object.fromEntries(BUTTON_IDS.filter((k) => k !== 'own').map((k) => [k, { type: String, trim: true, maxlength: 40, default: '' }])),
+  { _id: false },
+);
+
+const elementSizes = new mongoose.Schema(
+  Object.fromEntries(ELEMENT_SIZE_KEYS.map((k) => [k, { type: Number, min: 50, max: 200, default: null }])),
+  { _id: false },
+);
+
 const bannerSchema = new mongoose.Schema(
   {
     title: {
@@ -82,6 +106,36 @@ const bannerSchema = new mongoose.Schema(
       tablet: { type: textPoint, default: null },
       phone: { type: textPoint, default: null },
     },
+    // Dragged position of the button group per device; null = the buttons stay under the text
+    buttonPos: {
+      desktop: { type: textPoint, default: null },
+      tablet: { type: textPoint, default: null },
+      phone: { type: textPoint, default: null },
+    },
+    hiddenButtons: { desktop: hiddenList, tablet: hiddenList, phone: hiddenList },
+    buttonRows: {
+      desktop: { type: Number, min: 1, max: 6, default: null },
+      tablet: { type: Number, min: 1, max: 6, default: null },
+      phone: { type: Number, min: 1, max: 6, default: null },
+    },
+    // Button look: '' = standard boxes, 'pill' = rounded pills with gold outlines; one button per
+    // line per device; own words per button
+    buttonStyle: { type: String, enum: ['', 'pill'], default: '' },
+    buttonStack: {
+      desktop: { type: Boolean, default: false },
+      tablet: { type: Boolean, default: false },
+      phone: { type: Boolean, default: false },
+    },
+    buttonLabels: { type: buttonLabels, default: null },
+    // Full image on tablets and phones: '' = picture above the text, 'behind' = behind it
+    smallLayout: {
+      desktop: { type: String, enum: ['', 'behind'], default: '' },
+      tablet: { type: String, enum: ['', 'behind'], default: '' },
+      phone: { type: String, enum: ['', 'behind'], default: '' },
+    },
+    // Gold line under the title; hide the "Exact purity. Maximum value." pill
+    titleLine: { type: String, enum: ['', 'gold'], default: '' },
+    showSlogan: { type: String, enum: ['', 'hide'], default: '' },
     // Text block size per device in percent (null = 100, the standard size)
     textScale: {
       desktop: { type: Number, min: 50, max: 200, default: null },
@@ -125,6 +179,7 @@ const bannerSchema = new mongoose.Schema(
     bodySize: { type: String, enum: ['', 'sm', 'lg'], default: '' },
     textShadow: { type: String, enum: ['', 'soft', 'strong'], default: '' },
     textBox: { type: String, enum: ['', 'dark', 'glass'], default: '' },
+    elementSizes: { type: elementSizes, default: null },
     ctaText: {
       type: String,
       default: 'Check Live Rates'
@@ -154,3 +209,5 @@ const bannerSchema = new mongoose.Schema(
 bannerSchema.index({ order: 1, isActive: 1 });
 
 module.exports = mongoose.model('Banner', bannerSchema);
+module.exports.ELEMENT_SIZE_KEYS = ELEMENT_SIZE_KEYS;
+module.exports.BUTTON_IDS = BUTTON_IDS;

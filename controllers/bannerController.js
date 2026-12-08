@@ -113,6 +113,9 @@ const LAYOUT_CHOICES = {
   bodySize: ['', 'sm', 'lg'],
   textShadow: ['', 'soft', 'strong'],
   textBox: ['', 'dark', 'glass'],
+  buttonStyle: ['', 'pill'],
+  titleLine: ['', 'gold'],
+  showSlogan: ['', 'hide'],
 };
 
 // Picture adjustments: [min, max, name]; null = standard
@@ -126,14 +129,14 @@ const IMAGE_NUMBERS = {
 
 const DEVICES = ['desktop', 'tablet', 'phone'];
 // { desktop: {x, y} | null, tablet: ..., phone: ... }, x and y from 0 to 100
-const pickTextPos = (v) => {
+const pickTextPos = (v, field = 'textPos', name = 'Text position') => {
   if (v === null) return { desktop: null, tablet: null, phone: null };
-  if (typeof v !== 'object' || Array.isArray(v)) throw bad('textPos must be an object');
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad(`${field} must be an object`);
   return Object.fromEntries(DEVICES.map((d) => {
     const p = v[d];
     if (p == null) return [d, null];
     const [x, y] = [p.x, p.y].map((n) => (typeof n === 'number' ? n : NaN));
-    if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) throw bad(`Text position for ${d} must be two numbers from 0 to 100`);
+    if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) throw bad(`${name} for ${d} must be two numbers from 0 to 100`);
     return [d, { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }];
   }));
 };
@@ -174,6 +177,58 @@ const pickTextFrame = (v) => {
     }
     return [d, { w: Math.round(w), h: Math.round(h) }];
   }));
+};
+
+// { title: 50..200 | null, ... } for the keys in Banner.ELEMENT_SIZE_KEYS; null (whole) = all standard.
+// Every key is returned, so a size set back to standard is cleared.
+const pickElementSizes = (v) => {
+  if (v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('elementSizes must be an object');
+  const unknown = Object.keys(v).find((k) => !Banner.ELEMENT_SIZE_KEYS.includes(k));
+  if (unknown) throw bad(`Unknown size: ${String(unknown).slice(0, 40)}`);
+  const out = Object.fromEntries(Banner.ELEMENT_SIZE_KEYS.map((k) => [k, v[k] == null ? null : numberOrNull(typeof v[k] === 'number' ? v[k] : NaN, 50, 200, `Size of ${k}`)]));
+  return Object.values(out).some((n) => n !== null) ? out : null;
+};
+
+// { desktop: ['contact', ...], tablet: [...], phone: [...] }: buttons hidden on that device
+const pickHiddenButtons = (v) => {
+  if (v === null) return { desktop: [], tablet: [], phone: [] };
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('hiddenButtons must be an object');
+  return Object.fromEntries(DEVICES.map((d) => {
+    const list = v[d] == null ? [] : v[d];
+    if (!Array.isArray(list) || list.some((id) => !Banner.BUTTON_IDS.includes(id))) throw bad(`Hidden buttons for ${d} must be some of: ${Banner.BUTTON_IDS.join(', ')}`);
+    return [d, [...new Set(list)]];
+  }));
+};
+
+// { desktop: true/false, ... }
+const pickStack = (v) => {
+  if (v === null) return { desktop: false, tablet: false, phone: false };
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('buttonStack must be an object');
+  return Object.fromEntries(DEVICES.map((d) => [d, v[d] === true]));
+};
+// { desktop: '' | 'behind', ... }
+const pickSmallLayout = (v) => {
+  if (v === null) return { desktop: '', tablet: '', phone: '' };
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('smallLayout must be an object');
+  return Object.fromEntries(DEVICES.map((d) => {
+    const x = v[d] == null ? '' : v[d];
+    if (!['', 'behind'].includes(x)) throw bad(`Picture layout for ${d} must be empty or "behind"`);
+    return [d, x];
+  }));
+};
+// { sellGold: 'Words', ... }: up to 40 characters each; empty = standard
+const pickButtonLabels = (v) => {
+  if (v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw bad('buttonLabels must be an object');
+  const ids = Banner.BUTTON_IDS.filter((k) => k !== 'own');
+  const unknown = Object.keys(v).find((k) => !ids.includes(k));
+  if (unknown) throw bad(`Unknown button: ${String(unknown).slice(0, 40)}`);
+  const out = Object.fromEntries(ids.map((k) => {
+    if (v[k] != null && typeof v[k] !== 'string') throw bad(`Words for ${k} must be text`);
+    return [k, String(v[k] || '').trim().slice(0, 40)];
+  }));
+  return Object.values(out).some(Boolean) ? out : null;
 };
 
 const bad = (message) => Object.assign(new Error(message), { statusCode: 400 });
@@ -234,10 +289,17 @@ const pickBannerChanges = (body = {}) => {
   if (body.endsAt !== undefined) out.endsAt = dateOrNull(body.endsAt, 'End date');
   if (out.startsAt && out.endsAt && out.endsAt <= out.startsAt) throw bad('The end date must be after the start date');
   if (body.textPos !== undefined) out.textPos = pickTextPos(body.textPos);
+  if (body.buttonPos !== undefined) out.buttonPos = pickTextPos(body.buttonPos, 'buttonPos', 'Button position');
   if (body.textFrame !== undefined) out.textFrame = pickTextFrame(body.textFrame);
   if (body.heroHeight !== undefined) out.heroHeight = pickPerDevice(body.heroHeight, 300, 1000, 'Slide height', 'heroHeight');
   if (body.textScale !== undefined) out.textScale = pickTextScale(body.textScale);
   if (body.imageCrop !== undefined) out.imageCrop = pickCrop(body.imageCrop);
+  if (body.hiddenButtons !== undefined) out.hiddenButtons = pickHiddenButtons(body.hiddenButtons);
+  if (body.buttonRows !== undefined) out.buttonRows = pickPerDevice(body.buttonRows, 1, 6, 'Button rows', 'buttonRows');
+  if (body.buttonStack !== undefined) out.buttonStack = pickStack(body.buttonStack);
+  if (body.smallLayout !== undefined) out.smallLayout = pickSmallLayout(body.smallLayout);
+  if (body.buttonLabels !== undefined) out.buttonLabels = pickButtonLabels(body.buttonLabels);
+  if (body.elementSizes !== undefined) out.elementSizes = pickElementSizes(body.elementSizes);
   Object.entries(IMAGE_NUMBERS).forEach(([k, [min, max, name]]) => {
     if (body[k] !== undefined) out[k] = numberOrNull(body[k], min, max, name);
   });
