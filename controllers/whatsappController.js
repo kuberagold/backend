@@ -18,7 +18,10 @@ const WhatsappReminder = require('../models/WhatsappReminder');
 const User = require('../models/User');
 const { successResponse, errorResponse } = require('../utils/apiResponse');
 const { str, isId } = require('../utils/contentHelpers');
-const { account, templateStatus, toE164, nepalMobile, audienceFor, TEMPLATES, buildDailyReport, sendDailyReport } = require('../utils/whatsapp');
+const {
+  account, templateStatus, toE164, nepalMobile, audienceFor, TEMPLATES, buildDailyReport, sendDailyReport,
+  EVENTS, ADMIN_ALERTS, notifySwitches, adminRecipients, adminNumbersFor,
+} = require('../utils/whatsapp');
 
 const trusted = (obj) => mongoose.trusted(obj);
 const dbReady = () => mongoose.connection.readyState === 1;
@@ -76,7 +79,7 @@ const reminderOut = (r) => ({
 // ---------- GET /whatsapp/status : what is switched on ----------
 const getStatus = async (req, res, next) => {
   try {
-    const s = dbReady() ? await Setting.findOne().select('+whatsappStaffNumbers +whatsappSummaryNumbers').lean() : null;
+    const s = dbReady() ? await Setting.findOne().select('+whatsappStaffNumbers +whatsappSummaryNumbers +whatsappAdminRecipients +whatsappNotify').lean() : null;
     return successResponse(res, {
       data: {
         enabled: Boolean(account()),
@@ -85,32 +88,86 @@ const getStatus = async (req, res, next) => {
         notAvailableReason: NOT_YET,
         webhookProtected: Boolean(process.env.WHATSAPP_WEBHOOK_TOKEN),
         templates: await templateStatus(),
-        staffNumbers: s?.whatsappStaffNumbers || [],
-        summaryNumbers: s?.whatsappSummaryNumbers || [],
+        // Set in the Notifications tab
+        staffNumbers: s ? adminNumbersFor(s, 'booking_web') : [],
+        summaryNumbers: s ? adminNumbersFor(s, 'daily_report') : [],
       },
     });
   } catch (error) { next(error); }
 };
 
-// PUT /whatsapp/staff-numbers { numbers: ["98XXXXXXXX", ...] } : who gets new-booking alerts
-// PUT /whatsapp/summary-numbers { numbers } : who gets the daily report (director, admins)
-const saveNumbers = (field, label) => async (req, res, next) => {
+// ---------- Notifications: which messages go to customers and admins, and to which admin numbers ----------
+const MAX_ADMINS = 10;
+const notificationsOut = async (s) => {
+  const templates = Object.fromEntries((await templateStatus()).map((t) => [t.key, t]));
+  const on = notifySwitches(s);
+  const side = (event, key) => {
+    const name = EVENTS[event][key];
+    if (!name) return null;
+    const t = templates[name];
+    return { on: on[event][key], template: name, templateLabel: t.label, templateId: t.templateId, ready: t.ready };
+  };
+  return {
+    enabled: Boolean(account()),
+    events: Object.entries(EVENTS).map(([key, e]) => ({ key, label: e.label, customer: side(key, 'customer'), staff: side(key, 'staff') })),
+    adminAlerts: ADMIN_ALERTS.map((key) => ({ key, label: EVENTS[key].label })),
+    recipients: adminRecipients(s),
+  };
+};
+const readSettings = async () => (await Setting.findOne().select('+whatsappStaffNumbers +whatsappSummaryNumbers +whatsappAdminRecipients +whatsappNotify').lean()) || {};
+
+// GET /whatsapp/notifications
+const getNotifications = async (req, res, next) => {
   try {
     if (needDb(res)) return;
-    const list = Array.isArray(req.body?.numbers) ? req.body.numbers.slice(0, 10) : null;
-    if (!list) return errorResponse(res, { statusCode: 400, message: 'Send a list of numbers.' });
-    const numbers = [];
-    for (const n of list) {
-      const np = nepalMobile(n);
-      if (!np) return errorResponse(res, { statusCode: 400, message: `"${str(n, 30)}" is not a Nepali mobile number (98XXXXXXXX).` });
-      if (!numbers.includes(`+977${np}`)) numbers.push(`+977${np}`);
-    }
-    await Setting.findOneAndUpdate({}, { $set: { [field]: numbers } }, { upsert: true, setDefaultsOnInsert: true });
-    return successResponse(res, { message: `${label} saved`, data: { staffNumbers: numbers, numbers } });
+    return successResponse(res, { data: await notificationsOut(await readSettings()) });
   } catch (error) { next(error); }
 };
-const setStaffNumbers = saveNumbers('whatsappStaffNumbers', 'Staff alert numbers');
-const setSummaryNumbers = saveNumbers('whatsappSummaryNumbers', 'Daily report numbers');
+
+// PUT /whatsapp/notifications (superadmin)
+//   { events: { booking_web: { customer: true, staff: false }, ... },
+//     recipients: [{ name: 'Director', phone: '98XXXXXXXX', alerts: ['booking_web', 'daily_report'] }] }
+// Either part may be left out.
+const setNotifications = async (req, res, next) => {
+  try {
+    if (needDb(res)) return;
+    const set = {};
+    const body = req.body || {};
+    if (body.events !== undefined) {
+      if (!body.events || typeof body.events !== 'object' || Array.isArray(body.events)) return errorResponse(res, { statusCode: 400, message: 'events must be an object.' });
+      const current = notifySwitches(await readSettings());
+      for (const [key, v] of Object.entries(body.events)) {
+        if (!EVENTS[key]) return errorResponse(res, { statusCode: 400, message: `Unknown notification "${str(key, 40)}".` });
+        for (const sideKey of ['customer', 'staff']) {
+          if (v?.[sideKey] === undefined) continue;
+          if (typeof v[sideKey] !== 'boolean') return errorResponse(res, { statusCode: 400, message: 'Switches must be true or false.' });
+          if (!EVENTS[key][sideKey]) return errorResponse(res, { statusCode: 400, message: `"${EVENTS[key].label}" has no ${sideKey === 'staff' ? 'admin' : 'customer'} message.` });
+          current[key][sideKey] = v[sideKey];
+        }
+      }
+      set.whatsappNotify = current;
+    }
+    if (body.recipients !== undefined) {
+      if (!Array.isArray(body.recipients)) return errorResponse(res, { statusCode: 400, message: 'recipients must be a list.' });
+      if (body.recipients.length > MAX_ADMINS) return errorResponse(res, { statusCode: 400, message: `Up to ${MAX_ADMINS} admin numbers.` });
+      const list = [];
+      for (const r of body.recipients) {
+        const np = nepalMobile(r?.phone);
+        if (!np) return errorResponse(res, { statusCode: 400, message: `"${str(r?.phone, 30)}" is not a Nepali mobile number (98XXXXXXXX).` });
+        const phone = `+977${np}`;
+        if (list.some((x) => x.phone === phone)) return errorResponse(res, { statusCode: 400, message: `${phone} is in the list twice.` });
+        const alerts = Array.isArray(r.alerts) ? [...new Set(r.alerts.map(String))] : [];
+        const bad = alerts.find((a) => !ADMIN_ALERTS.includes(a));
+        if (bad) return errorResponse(res, { statusCode: 400, message: `Unknown alert "${str(bad, 40)}".` });
+        list.push({ name: str(r.name, 60), phone, alerts });
+      }
+      set.whatsappAdminRecipients = list;
+    }
+    if (!Object.keys(set).length) return errorResponse(res, { statusCode: 400, message: 'Nothing to save.' });
+    await Setting.findOneAndUpdate({}, { $set: set }, { upsert: true, setDefaultsOnInsert: true });
+    return successResponse(res, { message: 'Notifications saved', data: await notificationsOut(await readSettings()) });
+  } catch (error) { next(error); }
+};
 
 // GET /whatsapp/daily-report : yesterday's report as it would be sent
 const getDailyReport = async (req, res, next) => {
@@ -373,6 +430,6 @@ const receiveWebhook = async (req, res) => {
 };
 
 module.exports = {
-  getStatus, setStaffNumbers, setSummaryNumbers, getDailyReport, sendDailyReportNow, sendMessage, getUsers, getMessages, getAssistants, assignAssistant,
+  getStatus, getNotifications, setNotifications, getDailyReport, sendDailyReportNow, sendMessage, getUsers, getMessages, getAssistants, assignAssistant,
   createReminder, getReminders, updateReminder, deleteReminder, getSummary, markRead, receiveWebhook,
 };

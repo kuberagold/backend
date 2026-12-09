@@ -14,6 +14,10 @@
 //   visit_thank_you          AAKASH_WA_TPL_THANK_YOU       name, review or feedback link
 //   enquiry_received         AAKASH_WA_TPL_ENQUIRY         name
 //   staff_new_booking        AAKASH_WA_TPL_STAFF_BOOKING   customer name, phone, branch, date, time
+//   staff_appointment_update AAKASH_WA_TPL_STAFF_UPDATE    what changed, customer name, phone, branch, date, time, changed by
+//
+// Which messages go out, to customers and to admins, and which admin numbers get which alert, is set
+// in Admin > WhatsApp > Notifications (settings: whatsappNotify and whatsappAdminRecipients).
 //
 // Also needed: AAKASH_WA_API_KEY and AAKASH_WA_APP_ID. WHATSAPP_ENABLED=false turns everything off.
 // Every message is logged (models/WhatsappMessage) and shows in the admin WhatsApp inbox.
@@ -38,11 +42,49 @@ const TEMPLATES = {
   visit_thank_you: { env: 'AAKASH_WA_TPL_THANK_YOU', label: 'Thank you after a completed visit', to: 'customer', vars: ['Customer name', 'Review or feedback link'] },
   enquiry_received: { env: 'AAKASH_WA_TPL_ENQUIRY', label: 'Enquiry received', to: 'customer', vars: ['Customer name'] },
   staff_new_booking: { env: 'AAKASH_WA_TPL_STAFF_BOOKING', label: 'Staff alert: new booking or enquiry', to: 'staff', vars: ['Customer name', 'Customer phone', 'Branch', 'Date', 'Time slot'] },
+  staff_appointment_update: { env: 'AAKASH_WA_TPL_STAFF_UPDATE', label: 'Staff alert: appointment moved, cancelled or completed', to: 'staff', vars: ['What changed', 'Customer name', 'Customer phone', 'Branch', 'Date', 'Time slot', 'Changed by'] },
   daily_report: {
     env: 'AAKASH_WA_TPL_DAILY_REPORT', label: 'Daily report for the director and admins (8:00 AM)', to: 'staff',
     vars: ['Date', 'Website visitors', 'New enquiries', 'New appointments', 'Answered so far', 'Enquiries waiting for a reply', 'WhatsApp chats waiting for a reply', 'WhatsApp messages received', 'WhatsApp messages sent', 'WhatsApp messages failed', 'Visits completed', 'Did not come', 'Appointments today'],
   },
 };
+
+// The moments a message can go out. customer / staff: the template each side uses (null: none).
+// on: what happens when nothing has been saved in Admin > WhatsApp > Notifications.
+const EVENTS = {
+  booking_web: { label: 'Appointment booked on the website', customer: 'appointment_confirmed', staff: 'staff_new_booking', on: { customer: true, staff: true } },
+  booking_staff: { label: 'Appointment added by staff in the admin panel', customer: 'appointment_confirmed', staff: 'staff_new_booking', on: { customer: true, staff: false } },
+  enquiry: { label: 'Enquiry from the contact form', customer: 'enquiry_received', staff: 'staff_new_booking', on: { customer: true, staff: true } },
+  rescheduled: { label: 'Appointment moved to a new date, time or branch', customer: 'appointment_rescheduled', staff: 'staff_appointment_update', on: { customer: true, staff: false } },
+  cancelled: { label: 'Appointment cancelled', customer: 'appointment_cancelled', staff: 'staff_appointment_update', on: { customer: true, staff: false } },
+  completed: { label: 'Visit marked completed', customer: 'visit_thank_you', staff: 'staff_appointment_update', on: { customer: true, staff: false } },
+  reminder: { label: 'Reminder on the morning of the visit', customer: 'appointment_reminder', staff: null, on: { customer: true, staff: false } },
+  daily_report: { label: 'Daily report at 8:00 AM', customer: null, staff: 'daily_report', on: { customer: false, staff: true } },
+};
+// Alerts an admin number can choose: every event with a staff template
+const ADMIN_ALERTS = Object.keys(EVENTS).filter((k) => EVENTS[k].staff);
+
+// Saved switches merged over the defaults: { booking_web: { customer: true, staff: true }, ... }
+const notifySwitches = (s = {}) => {
+  const saved = s.whatsappNotify || {};
+  return Object.fromEntries(Object.entries(EVENTS).map(([k, e]) => [k, Object.fromEntries(['customer', 'staff'].map((side) => [
+    side, Boolean(e[side]) && (typeof saved[k]?.[side] === 'boolean' ? saved[k][side] : e.on[side]),
+  ]))]));
+};
+// The admin numbers and the alerts each one gets. Before they are saved in the Notifications tab,
+// the older lists count: staff alert numbers (new bookings and enquiries) and daily report numbers.
+const adminRecipients = (s = {}) => {
+  if (Array.isArray(s.whatsappAdminRecipients)) return s.whatsappAdminRecipients.map((r) => ({ name: r.name || '', phone: r.phone, alerts: [...(r.alerts || [])] }));
+  const list = [];
+  const add = (phone, alerts) => {
+    const found = list.find((r) => r.phone === phone);
+    if (found) found.alerts.push(...alerts); else list.push({ name: '', phone, alerts: [...alerts] });
+  };
+  (s.whatsappStaffNumbers || []).forEach((p) => add(p, ['booking_web', 'enquiry']));
+  (s.whatsappSummaryNumbers || []).forEach((p) => add(p, ['daily_report']));
+  return list;
+};
+const adminNumbersFor = (s, event) => adminRecipients(s).filter((r) => r.alerts.includes(event)).map((r) => r.phone).slice(0, 10);
 
 const dbReady = () => mongoose.connection.readyState === 1;
 // sanitizeFilter is on (server.js): operators built here, never from user input, are marked trusted
@@ -126,7 +168,7 @@ const prettyDate = (ymd) => {
 };
 
 const settings = async () => (dbReady()
-  ? (await Setting.findOne().select('+whatsappStaffNumbers +whatsappSummaryNumbers').lean()) || {}
+  ? (await Setting.findOne().select('+whatsappStaffNumbers +whatsappSummaryNumbers +whatsappAdminRecipients +whatsappNotify').lean()) || {}
   : memoryStore.settings || {});
 const contactNumber = async () => {
   const s = await settings();
@@ -303,33 +345,78 @@ const sendAppointmentConfirmation = async (booking, opts = {}) => sendTemplate('
   booking.customerName, booking.branch, prettyDate(booking.appointmentDate), booking.appointmentTimeSlot, await contactNumber(),
 ], { recipientName: booking.customerName, inquiryId: booking._id, ...opts });
 
-const notifyBooking = (booking) => safely('Confirmation', () => sendAppointmentConfirmation(plain(booking)));
+// Is this side of this event switched on in the Notifications tab?
+const isOn = async (event, side) => notifySwitches(await settings())[event]?.[side] === true;
+
+const notifyBooking = (booking, event = 'booking_web') => safely('Confirmation', async () => (
+  (await isOn(event, 'customer')) ? sendAppointmentConfirmation(plain(booking)) : { status: 'off' }
+));
 
 // After the contact form (not a booking)
-const notifyEnquiry = (inquiry) => safely('Enquiry receipt', () => {
+const notifyEnquiry = (inquiry) => safely('Enquiry receipt', async () => {
+  if (!(await isOn('enquiry', 'customer'))) return { status: 'off' };
   const i = plain(inquiry);
   return sendTemplate('enquiry_received', i.phone, [i.customerName], { recipientName: i.customerName, inquiryId: i._id });
 });
 
-// Staff changed an appointment: rescheduled, cancelled or completed
-const notifyAppointmentUpdate = (before, after) => safely('Appointment update', async () => {
+// ---- Staff alerts ----
+
+// One message to each admin number that chose this alert in the Notifications tab
+const alertAdmins = (event, values, inquiryId = null) => safely('Staff alert', async () => {
+  const name = EVENTS[event]?.staff;
+  if (!name || !account() || !(await templateId(name))) return { status: 'off' };
+  const s = await settings();
+  if (!notifySwitches(s)[event].staff) return { status: 'off' };
+  const numbers = adminNumbersFor(s, event);
+  if (!numbers.length) return { status: 'off', reason: 'No admin numbers for this alert' };
+  const results = await Promise.all(numbers.map((n) => sendTemplate(name, n, values, { inquiryId }).catch((e) => ({ status: 'failed', reason: e.message }))));
+  return { status: results.some((r) => r.status === 'sent') ? 'sent' : 'skipped', sent: results.filter((r) => r.status === 'sent').length };
+});
+
+// New booking or enquiry
+const notifyStaff = (inquiry, event) => {
+  const i = plain(inquiry);
+  const values = [i.customerName, i.phone, i.branch || '-', i.appointmentDate ? prettyDate(i.appointmentDate) : 'Enquiry', i.appointmentTimeSlot || '-'];
+  return alertAdmins(event || (i.appointmentDate ? 'booking_web' : 'enquiry'), values, i._id);
+};
+
+// New website booking or enquiry: the customer's message and the admin alert together
+const notifyNewSubmission = (inquiry) => {
+  const event = plain(inquiry).appointmentDate ? 'booking_web' : 'enquiry';
+  return Promise.all([event === 'booking_web' ? notifyBooking(inquiry, event) : notifyEnquiry(inquiry), notifyStaff(inquiry, event)]);
+};
+// Staff booked an appointment for a phone or walk-in customer
+const notifyStaffBooking = (inquiry) => Promise.all([notifyBooking(inquiry, 'booking_staff'), notifyStaff(inquiry, 'booking_staff')]);
+
+// Staff changed an appointment: rescheduled, cancelled or completed. changedBy: the staff member's name
+const CHANGE_WORDS = { rescheduled: 'Moved', cancelled: 'Cancelled', completed: 'Visit completed' };
+const notifyAppointmentUpdate = async (before, after, changedBy = '') => {
   const b = plain(before);
   const a = plain(after);
-  if (!a.appointmentDate) return { status: 'skipped' };
+  if (!a.appointmentDate) return [{ status: 'skipped' }];
   const moved = b.appointmentDate !== a.appointmentDate || b.appointmentTimeSlot !== a.appointmentTimeSlot || b.branch !== a.branch;
-  const opts = { recipientName: a.customerName, inquiryId: a._id };
-  if (a.status === 'cancelled' && b.status !== 'cancelled') {
-    return sendTemplate('appointment_cancelled', a.phone, [a.customerName, prettyDate(a.appointmentDate), a.appointmentTimeSlot, await contactNumber()], opts);
-  }
-  if (a.status === 'completed' && b.status !== 'completed') {
-    const s = await settings();
-    return sendTemplate('visit_thank_you', a.phone, [a.customerName, s.business?.googleReviewUrl || `${SITE_URL}/contact`], opts);
-  }
-  if (moved && a.status !== 'cancelled') {
+  let event = null;
+  if (a.status === 'cancelled' && b.status !== 'cancelled') event = 'cancelled';
+  else if (a.status === 'completed' && b.status !== 'completed') event = 'completed';
+  else if (moved && a.status !== 'cancelled') event = 'rescheduled';
+  if (!event) return [{ status: 'skipped' }];
+
+  const customer = safely('Appointment update', async () => {
+    if (!(await isOn(event, 'customer'))) return { status: 'off' };
+    const opts = { recipientName: a.customerName, inquiryId: a._id };
+    if (event === 'cancelled') return sendTemplate('appointment_cancelled', a.phone, [a.customerName, prettyDate(a.appointmentDate), a.appointmentTimeSlot, await contactNumber()], opts);
+    if (event === 'completed') {
+      const s = await settings();
+      return sendTemplate('visit_thank_you', a.phone, [a.customerName, s.business?.googleReviewUrl || `${SITE_URL}/contact`], opts);
+    }
     return sendTemplate('appointment_rescheduled', a.phone, [a.customerName, a.branch, prettyDate(a.appointmentDate), a.appointmentTimeSlot], opts);
-  }
-  return { status: 'skipped' };
-});
+  });
+  const staff = alertAdmins(event, [
+    event === 'rescheduled' ? `Moved from ${prettyDate(b.appointmentDate)} ${b.appointmentTimeSlot || ''}`.trim() : CHANGE_WORDS[event],
+    a.customerName, a.phone, a.branch || '-', prettyDate(a.appointmentDate), a.appointmentTimeSlot || '-', changedBy || 'Staff',
+  ], a._id);
+  return Promise.all([customer, staff]);
+};
 
 // The morning of the visit (daily timer, see sendAppointmentReminders)
 const sendReminder = async (appt) => {
@@ -339,29 +426,11 @@ const sendReminder = async (appt) => {
     { recipientName: appt.customerName, inquiryId: appt._id });
 };
 
-// ---- Staff alerts ----
-
-// One message to each staff number set in the admin WhatsApp page
-const notifyStaff = (inquiry) => safely('Staff alert', async () => {
-  const i = plain(inquiry);
-  if (!account() || !(await templateId('staff_new_booking'))) return { status: 'off' };
-  const numbers = ((await settings()).whatsappStaffNumbers || []).slice(0, 10);
-  const values = [i.customerName, i.phone, i.branch || '-', i.appointmentDate ? prettyDate(i.appointmentDate) : 'Enquiry', i.appointmentTimeSlot || '-'];
-  const results = await Promise.all(numbers.map((n) => sendTemplate('staff_new_booking', n, values, { inquiryId: i._id }).catch((e) => ({ status: 'failed', reason: e.message }))));
-  return { status: results.some((r) => r.status === 'sent') ? 'sent' : 'skipped' };
-});
-
-// New website booking or enquiry: the customer's message and the staff alert together
-const notifyNewSubmission = (inquiry) => Promise.all([
-  plain(inquiry).appointmentDate ? notifyBooking(inquiry) : notifyEnquiry(inquiry),
-  notifyStaff(inquiry),
-]);
-
 // ---- Daily reminders ----
 // Today's open appointments (Nepal date) that have not had their reminder. Called by the
 // morning timer; at most 40 a run, 5 at a time, so it fits the serverless time limit.
 const sendAppointmentReminders = async () => {
-  if (!dbReady() || !account() || !(await templateId('appointment_reminder'))) return { status: 'off', sent: 0 };
+  if (!dbReady() || !account() || !(await templateId('appointment_reminder')) || !(await isOn('reminder', 'customer'))) return { status: 'off', sent: 0 };
   const Inquiry = require('../models/Inquiry');
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu' }).format(new Date());
   const due = await Inquiry.find({ appointmentDate: today, status: trusted({ $in: ['pending', 'confirmed'] }), whatsappReminderSentAt: null })
@@ -410,7 +479,9 @@ const buildDailyReport = async (ymd = shiftYmd(nepalYmd(), -1)) => {
 // morning timer; "Send now" (force) sends again. Returns { status, sent?, reason? }.
 const sendDailyReport = async ({ force = false } = {}) => {
   if (!dbReady() || !account() || !(await templateId('daily_report'))) return { status: 'off' };
-  const numbers = ((await settings()).whatsappSummaryNumbers || []).slice(0, 10);
+  const s = await settings();
+  if (!notifySwitches(s).daily_report.staff) return { status: 'off', reason: 'The daily report is switched off in the Notifications tab' };
+  const numbers = adminNumbersFor(s, 'daily_report');
   if (!numbers.length) return { status: 'off', reason: 'No numbers for the daily report' };
   if (!force) {
     const already = await WhatsappMessage.exists({
@@ -426,8 +497,8 @@ const sendDailyReport = async ({ force = false } = {}) => {
 
 module.exports = {
   buildDailyReport, sendDailyReport,
-  TEMPLATES, templateStatus, templateChoice, account, gateway, gw, sendCampaign, syncDeliveryStatus,
-  sendTemplate, sendAppointmentConfirmation, notifyBooking, notifyEnquiry, notifyStaff, notifyNewSubmission,
+  TEMPLATES, EVENTS, ADMIN_ALERTS, notifySwitches, adminRecipients, adminNumbersFor, templateStatus, templateChoice, account, gateway, gw, sendCampaign, syncDeliveryStatus,
+  sendTemplate, sendAppointmentConfirmation, notifyBooking, notifyEnquiry, notifyStaff, notifyNewSubmission, notifyStaffBooking, alertAdmins,
   notifyAppointmentUpdate, sendAppointmentReminders,
   nepalMobile, toE164, prettyDate, audienceFor,
 };

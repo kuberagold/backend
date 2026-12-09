@@ -59,6 +59,16 @@ const settingSchema = new mongoose.Schema(
     // Which approved template each automatic WhatsApp message uses, e.g. { appointment_confirmed: 427 }.
     // Set in Admin > WhatsApp > Templates; a key that is missing here falls back to .env, 0 means off.
     whatsappTemplateIds: { type: Map, of: Number, default: undefined },
+    // Which WhatsApp notifications are on, per moment and side, e.g. { cancelled: { customer: true, staff: false } }.
+    // Missing values use the defaults in utils/whatsapp.js (EVENTS). Set in Admin > WhatsApp > Notifications.
+    whatsappNotify: { type: mongoose.Schema.Types.Mixed, default: undefined, select: false },
+    // Admin numbers and the alerts each one gets ({ name, phone: '+977...', alerts: ['booking_web', ...] }).
+    // Once saved this replaces whatsappStaffNumbers and whatsappSummaryNumbers. Not public.
+    whatsappAdminRecipients: {
+      type: [{ _id: false, name: { type: String, default: '' }, phone: { type: String, required: true }, alerts: { type: [String], default: [] } }],
+      default: undefined,
+      select: false
+    },
     defaultCurrency: { type: String, default: 'NPR' },
     paymentMethods: { type: String, default: 'Bank Transfer & Account Payee Cheque (No cash payments)' },
     marqueeNotice: {
