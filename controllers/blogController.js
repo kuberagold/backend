@@ -77,15 +77,22 @@ const getAllBlogsAdmin = async (req, res, next) => {
   }
 };
 
+// Cover picture: uploaded in the admin panel (/notices/file/<id>) or a web link; empty means the default
+const { BANNER_FILE } = require('../utils/usedFiles');
+const badCover = (v) => v !== undefined && v !== null && v !== '' && !(typeof v === 'string' && (BANNER_FILE.test(v) || /^https?:\/\/[^\s"'<>]+$/i.test(v)) && v.length <= 1000);
+const DEFAULT_COVER = 'https://images.unsplash.com/photo-1610375461246-83df859d849d?auto=format&fit=crop&w=1200&q=80';
+const COVER_MESSAGE = 'The cover picture must be uploaded here or be a link starting with https://';
+
 const createBlog = async (req, res, next) => {
   try {
     const { title, excerpt, content, coverImage, category, tags, author, status } = req.body;
+    if (badCover(coverImage)) return errorResponse(res, { statusCode: 400, message: COVER_MESSAGE });
     let slug = generateSlug(title);
 
     if (mongoose.connection.readyState === 1) {
       const blog = await Blog.create({
         title, slug, excerpt, content,
-        coverImage: coverImage || 'https://images.unsplash.com/photo-1610375461246-83df859d849d?auto=format&fit=crop&w=1200&q=80',
+        coverImage: coverImage || DEFAULT_COVER,
         category: category || 'Market Trends',
         tags: Array.isArray(tags) ? tags : (tags ? tags.split(',').map(t => t.trim()) : ['Gold']),
         author: author || req.user?.name || 'KuberaGold Desk',
@@ -99,7 +106,7 @@ const createBlog = async (req, res, next) => {
       const blog = {
         _id: String(Date.now()),
         title, slug, excerpt, content,
-        coverImage: coverImage || 'https://images.unsplash.com/photo-1610375461246-83df859d849d?auto=format&fit=crop&w=1200&q=80',
+        coverImage: coverImage || DEFAULT_COVER,
         category: category || 'Market Trends',
         tags: Array.isArray(tags) ? tags : (tags ? tags.split(',').map(t => t.trim()) : ['Gold']),
         author: author || req.user?.name || 'KuberaGold Desk',
@@ -132,6 +139,8 @@ const pickBlogChanges = (body = {}) => {
 const updateBlog = async (req, res, next) => {
   try {
     const changes = pickBlogChanges(req.body);
+    if (badCover(changes.coverImage)) return errorResponse(res, { statusCode: 400, message: COVER_MESSAGE });
+    if (changes.coverImage === '' || changes.coverImage === null) changes.coverImage = DEFAULT_COVER; // removed: the standard picture, as for a new post
     if (mongoose.connection.readyState === 1) {
       const updated = await Blog.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true });
       if (!updated) return errorResponse(res, { statusCode: 404, message: 'Blog not found' });
