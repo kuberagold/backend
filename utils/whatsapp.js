@@ -310,14 +310,17 @@ const syncDeliveryStatus = async ({ days = 3, pages = 3 } = {}) => {
     const rows = r.body?.data?.results || [];
     for (const l of rows) {
       let status = LOG_STATUS[l.status_label];
-      // WhatsApp's own report inside the log says when the customer has read it
-      const meta = l.response?.entry?.[0]?.changes?.[0]?.value?.statuses?.[0]?.status;
-      if (status === 'delivered' && meta === 'read') status = 'read';
+      // WhatsApp's own report inside the log: whether the customer has read it, and why one failed
+      const report = l.response?.entry?.[0]?.changes?.[0]?.value?.statuses?.[0] || {};
+      if (status === 'delivered' && report.status === 'read') status = 'read';
+      const why = report.errors?.[0];
       const to = toE164(`${l.country_code || '977'}${l.recipient_number || ''}`);
       // Our messages start as queued, so only a final answer (delivered / read / failed) changes anything
       if (!status || status === 'queued' || !to || (!l.campaign_id && !l.campaign_name)) continue;
       checked++;
-      const error = status === 'failed' ? String(l.response?.message || l.response?.error || 'Not delivered').slice(0, 300) : '';
+      const error = status === 'failed'
+        ? String((why && `${why.error_data?.details || why.title || why.message} (WhatsApp ${why.code})`) || l.response?.message || l.response?.error || 'Not delivered').slice(0, 300)
+        : '';
       const ours = [];
       if (l.campaign_id) ours.push({ campaignId: String(l.campaign_id) });
       if (l.campaign_name) ours.push({ campaignId: '', campaignName: String(l.campaign_name) });
