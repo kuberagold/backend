@@ -95,7 +95,7 @@ const createBlog = async (req, res, next) => {
         coverImage: coverImage || DEFAULT_COVER,
         category: category || 'Market Trends',
         tags: Array.isArray(tags) ? tags : (tags ? tags.split(',').map(t => t.trim()) : ['Gold']),
-        author: author || req.user?.name || 'KuberaGold Desk',
+        author: author || 'Kubera Gold Exchange',
         status: status || 'published',
         publishedAt: status === 'published' ? new Date() : null,
         createdBy: req.user?._id
@@ -109,7 +109,7 @@ const createBlog = async (req, res, next) => {
         coverImage: coverImage || DEFAULT_COVER,
         category: category || 'Market Trends',
         tags: Array.isArray(tags) ? tags : (tags ? tags.split(',').map(t => t.trim()) : ['Gold']),
-        author: author || req.user?.name || 'KuberaGold Desk',
+        author: author || 'Kubera Gold Exchange',
         status: status || 'published',
         views: 0,
         publishedAt: status === 'published' ? new Date() : null,

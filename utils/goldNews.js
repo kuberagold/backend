@@ -21,7 +21,7 @@ const decode = (s) => s
   .replace(/\s+/g, ' ')
   .trim();
 
-// Market news only: the gold tag also carries crime, sports and lost-jewellery stories
+// Market news only: the gold tag also carries crime, sports and lost-jewelry stories
 const parseFeed = (xml) => {
   const items = String(xml).match(/<item>[\s\S]*?<\/item>/g);
   if (!items) throw new Error('the feed had no articles');

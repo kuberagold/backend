@@ -303,7 +303,7 @@ Every piece undergoes precision weight verification and surface testing to ensur
       _id: '665000000000000000000032',
       title: 'How to Sell Gold in Nepal: A Step-by-Step Guide',
       slug: 'how-to-sell-gold-in-nepal',
-      excerpt: 'Step-by-step instructions on selling old jewellery, gold coins, or scrap gold legally, securely, and at the best buyback rates in Kathmandu.',
+      excerpt: 'Step-by-step instructions on selling old jewelry, gold coins, or scrap gold legally, securely, and at the best buyback rates in Kathmandu.',
       content: `### Safe & Transparent Gold Selling in Nepal
 
 Selling gold should never be an intimidating or opaque process. Here is how you can sell gold safely in Nepal:
@@ -353,7 +353,7 @@ $$10\\text{ g} \\times \\left(\\frac{22}{24}\\right) = 9.166\\text{ grams of pur
       _id: '665000000000000000000034',
       title: 'What Is German XRF Technology? How Computerized Testing Protects Sellers',
       slug: 'what-is-german-xrf-technology',
-      excerpt: 'Explore how X-Ray Fluorescence (XRF) spectrometry provides non-destructive elemental analysis without scratching or melting jewellery.',
+      excerpt: 'Explore how X-Ray Fluorescence (XRF) spectrometry provides non-destructive elemental analysis without scratching or melting jewelry.',
       content: `### What Is German XRF Technology?
 
 German X-Ray Fluorescence (XRF) spectroscopy is the global gold standard for non-destructive elemental composition analysis.
@@ -393,11 +393,11 @@ In Nepal, customers frequently encounter the terms **Chhapawal (24K)** and **Tej
 #### 22K Gold (Ornament Gold):
 - **Purity**: 91.6% (22 parts gold, 2 parts alloy)
 - **Characteristics**: Durable enough to hold intricate shapes, filigree, and clasp tensions.
-- **Usage**: Nepali bridal jewellery like Tilhari, Mangalsutra, Naugedi, bangles.
+- **Usage**: Nepali bridal jewelry like Tilhari, Mangalsutra, Naugedi, bangles.
 - **Buyback Value**: Calculated at 91.6% of pure fine rate.`,
       coverImage: 'https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=1200&q=80',
       category: 'Purity & Testing',
-      tags: ['24K', '22K', 'Chhapawal', 'Tejabi', 'Jewellery Resale'],
+      tags: ['24K', '22K', 'Chhapawal', 'Tejabi', 'Jewelry Resale'],
       author: 'Bullion Specialist',
       status: 'published',
       views: 390,
@@ -407,7 +407,7 @@ In Nepal, customers frequently encounter the terms **Chhapawal (24K)** and **Tej
       _id: '665000000000000000000036',
       title: 'How to Calculate Pure Gold Weight and Remove Non-Precious Attachments',
       slug: 'how-to-calculate-pure-gold-weight',
-      excerpt: 'Learn how to separate gross jewellery weight from net precious metal weight by subtracting stones, wax, beads, and enamel.',
+      excerpt: 'Learn how to separate gross jewelry weight from net precious metal weight by subtracting stones, wax, beads, and enamel.',
       content: `### Gross Weight vs Net Pure Weight
 
 One common trap sellers encounter is weighing an entire necklace with stones and expecting full pure-gold valuation.
@@ -460,25 +460,25 @@ When selling gold in traditional markets, sellers often see arbitrary deductions
     },
     {
       _id: '665000000000000000000038',
-      title: 'Why Jewellery Resale Value Is Different from the Retail Purchase Price',
-      slug: 'why-jewellery-resale-value-is-different',
-      excerpt: 'Understand why making charges (Jyati), wastage (Jarti), stones, and VAT are not recoverable when selling back jewellery.',
+      title: 'Why Jewelry Resale Value Is Different from the Retail Purchase Price',
+      slug: 'why-jewelry-resale-value-is-different',
+      excerpt: 'Understand why making charges (Jyati), wastage (Jarti), stones, and VAT are not recoverable when selling back jewelry.',
       content: `### Retail Purchase Price vs Bullion Resale Value
 
 Many customers are surprised when the buyback offer for their wedding ornament is lower than the invoice paid 5 years ago.
 
-#### When You Buy Jewellery, You Pay For:
+#### When You Buy Jewelry, You Pay For:
 1. **Raw Gold Content** (The metal value)
 2. **Making Charges (Jyati)** (Artisanal labor: 8% to 18%)
 3. **Wastage (Jarti)** (Manufacturing loss: 5% to 12%)
 4. **Stones and Gems** (Charged at retail gem rates)
 5. **Value Added Tax (VAT)** (Government levy)
 
-#### When You Sell Jewellery Back:
+#### When You Sell Jewelry Back:
 A buyer can only pay for the **recoverable pure gold or silver content**. Making charges, wastage, and taxes are non-recoverable consumption costs. Understanding this difference helps you make smart selling decisions.`,
       coverImage: 'https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=1200&q=80',
       category: 'Customer Education',
-      tags: ['Resale Value', 'Making Charges', 'Jyati', 'Jewellery Economics'],
+      tags: ['Resale Value', 'Making Charges', 'Jyati', 'Jewelry Economics'],
       author: 'Senior Valuation Officer',
       status: 'published',
       views: 410,
@@ -512,9 +512,9 @@ Precious metal transactions require diligence. Protect yourself against these co
       excerpt: 'A technical overview of induction melting, chemical aqua regia refining, and assaying techniques used in the bullion industry.',
       content: `### The Science of Bullion Assaying and Refining
 
-Once old jewellery is bought back, it enters an authorized refining cycle:
+Once old jewelry is bought back, it enters an authorized refining cycle:
 
-1. **Homogeneous Induction Melting**: Scrap jewellery is melted inside ceramic induction crucibles at over $1,064^\\circ\\text{C}$ to produce a uniform alloy bar.
+1. **Homogeneous Induction Melting**: Scrap jewelry is melted inside ceramic induction crucibles at over $1,064^\\circ\\text{C}$ to produce a uniform alloy bar.
 2. **Fire Assay (Cupellation)**: The definitive metallurgical benchmark. Lead foil extracts base metals, leaving pure gold-silver beads.
 3. **Aqua Regia Refining**: Chemical parting separates pure $99.9\\%$ gold bullion from alloy components like copper, zinc, and silver.
 4. **Assay Ingot Casting**: Pure gold is cast into certified investment bars with serial hallmarks.`,
