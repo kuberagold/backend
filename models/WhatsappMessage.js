@@ -11,6 +11,9 @@ const whatsappMessageSchema = new mongoose.Schema(
     messageId: { type: String, default: undefined, trim: true },
     // For messages we send: the campaign ID the gateway returned (matches its delivery logs)
     campaignId: { type: String, default: '' },
+    // The campaign name we gave the gateway: its delivery logs repeat it, so a message whose send
+    // reply had no campaign ID is still matched to its delivery status (utils/whatsapp.js)
+    campaignName: { type: String, default: '' },
     messageType: { type: String, default: 'text' }, // text | template
     appId: { type: String, default: '' },
     // The provider's webhook body as received (payload_json in the docs), at most 8 KB

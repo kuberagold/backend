@@ -229,20 +229,18 @@ const sendTemplate = async (name, phone, values, { recipientName = '', inquiryId
     return { status: 'skipped', reason: 'Customer opted out (STOP)' };
   }
 
-  const r = await gw('POST', 'campaigns', {
-    body: campaignBody({
-      name: `${name} ${String(inquiryId || '').slice(-8)} ${new Date().toISOString().slice(0, 16)}`,
-      numbers: [np], templateId: id, values,
-    }),
-    timeout: 8000, fetchImpl,
+  const body = campaignBody({
+    name: `${name} ${String(inquiryId || '').slice(-8)} ${new Date().toISOString().slice(0, 16)}`,
+    numbers: [np], templateId: id, values,
   });
+  const r = await gw('POST', 'campaigns', { body, timeout: 8000, fetchImpl });
   if (!r.ok) {
     const reason = `${r.status} ${r.message}`.trim();
-    await log('failed', { error: reason.slice(0, 300) });
+    await log('failed', { error: reason.slice(0, 300), campaignName: body.name });
     return { status: 'failed', reason };
   }
   const ref = campaignRef(r.body);
-  await log('queued', ref ? { campaignId: ref } : {});
+  await log('queued', { campaignId: ref, campaignName: body.name });
   return { status: 'sent' };
 };
 
@@ -255,9 +253,11 @@ const campaignBody = ({ name, numbers, templateId: id, values = [] }) => ({
   ...(values.length ? { message: [{ type: 'body', parameters: values.map((v) => ({ type: 'text', text: String(v || '-').slice(0, 200) })) }] } : {}),
   timezone: 'Asia/Kathmandu',
 });
-// The campaign ID the gateway returns (data.campaign_id): it links our log to its delivery logs
+// The campaign ID in the gateway's answer, when it gives one (the delivery logs are also matched
+// by campaign name, see syncDeliveryStatus)
 const campaignRef = (body) => {
-  const ref = body?.data?.campaign_id ?? body?.data?.id ?? body?.campaign_id ?? body?.id;
+  const d = body?.data;
+  const ref = d?.campaign_id ?? d?.campaign?.id ?? d?.id ?? (Array.isArray(d) ? d[0]?.campaign_id ?? d[0]?.id : undefined) ?? body?.campaign_id ?? body?.id;
   return ref === undefined || ref === null ? '' : String(ref).slice(0, 100);
 };
 
@@ -272,7 +272,8 @@ const sendCampaign = async ({ templateId: id, templateName = '', templateText = 
     : new Set();
   const send = list.filter((n) => !optedOut.has(`+977${n}`));
   if (!send.length) return { ok: false, message: 'Everyone on the list has replied STOP.' };
-  const r = await gw('POST', 'campaigns', { body: campaignBody({ name: `admin ${templateName || id} ${new Date().toISOString().slice(0, 16)}`, numbers: send, templateId: id, values }) });
+  const request = campaignBody({ name: `admin ${templateName || id} ${new Date().toISOString().slice(0, 16)}`, numbers: send, templateId: id, values });
+  const r = await gw('POST', 'campaigns', { body: request });
   const ref = r.ok ? campaignRef(r.body) : '';
   const text = (templateText ? values.reduce((t, v, i) => t.split(`{{${i + 1}}}`).join(String(v)), templateText) : `[${templateName || `Template ${id}`}] ${values.join(' · ')}`).slice(0, 4096);
   if (dbReady()) {
@@ -282,7 +283,7 @@ const sendCampaign = async ({ templateId: id, templateName = '', templateText = 
         await WhatsappMessage.create({
           audience: audience._id, direction: 'out', messageType: 'template', template: templateName || String(id), message: text,
           destination: `+977${n}`, source: process.env.WHATSAPP_SOURCE_PHONE_NUMBER || '', status: r.ok ? 'queued' : 'failed',
-          error: r.ok ? '' : r.message, campaignId: ref, sentBy: userId,
+          error: r.ok ? '' : r.message, campaignId: ref, campaignName: request.name, sentBy: userId,
         });
         await WhatsappAudience.updateOne({ _id: audience._id }, { $set: { lastMessageAt: new Date(), lastMessage: text.slice(0, 300) } });
       } catch (err) {
@@ -308,15 +309,21 @@ const syncDeliveryStatus = async ({ days = 3, pages = 3 } = {}) => {
     if (!r.ok) return { status: 'failed', updated, reason: r.message };
     const rows = r.body?.data?.results || [];
     for (const l of rows) {
-      const status = LOG_STATUS[l.status_label];
+      let status = LOG_STATUS[l.status_label];
+      // WhatsApp's own report inside the log says when the customer has read it
+      const meta = l.response?.entry?.[0]?.changes?.[0]?.value?.statuses?.[0]?.status;
+      if (status === 'delivered' && meta === 'read') status = 'read';
       const to = toE164(`${l.country_code || '977'}${l.recipient_number || ''}`);
-      // Our messages start as queued, so only a final answer (delivered / failed) changes anything
-      if (!status || status === 'queued' || !l.campaign_id || !to) continue;
+      // Our messages start as queued, so only a final answer (delivered / read / failed) changes anything
+      if (!status || status === 'queued' || !to || (!l.campaign_id && !l.campaign_name)) continue;
       checked++;
       const error = status === 'failed' ? String(l.response?.message || l.response?.error || 'Not delivered').slice(0, 300) : '';
+      const ours = [];
+      if (l.campaign_id) ours.push({ campaignId: String(l.campaign_id) });
+      if (l.campaign_name) ours.push({ campaignId: '', campaignName: String(l.campaign_name) });
       const u = await WhatsappMessage.updateMany(
-        { direction: 'out', campaignId: String(l.campaign_id), destination: to, status: trusted({ $nin: [status, 'read'] }) },
-        { $set: { status, error } },
+        { direction: 'out', destination: to, $or: trusted(ours), status: trusted({ $nin: status === 'read' ? ['read'] : [status, 'read'] }) },
+        { $set: { status, error, ...(l.campaign_id ? { campaignId: String(l.campaign_id) } : {}) } },
       );
       updated += u.modifiedCount || 0;
     }
