@@ -78,12 +78,16 @@ const bannerSchema = new mongoose.Schema(
       default: ''
     },
     // 'dimmed': photo faded behind the text. 'full': designed artwork (e.g. brand ambassador)
-    // shown at full brightness, anchored right, with the text kept on the left.
+    // shown at full brightness, anchored right, with the text kept on the left. 'cutout': a person
+    // or object on a transparent background (PNG/WebP), standing on the right over the navy.
     imageStyle: {
       type: String,
-      enum: ['dimmed', 'full'],
+      enum: ['dimmed', 'full', 'cutout'],
       default: 'dimmed'
     },
+    // Motion: '' = none, 'ribbon' = gold ribbons sweep in and drift, the picture rises in and the
+    // text appears line by line (still for visitors who ask for reduced motion)
+    motion: { type: String, enum: ['', 'ribbon'], default: '' },
     // Optional per-device images: empty = use imageUrl
     imageUrlTablet: { type: String, trim: true, default: '' },
     imageUrlMobile: { type: String, trim: true, default: '' },

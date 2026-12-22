@@ -98,6 +98,7 @@ const createBanner = async (req, res, next) => {
 const LAYOUT_CHOICES = {
   imageFocus: ['', 'left', 'center', 'right'],
   textPosition: ['', 'center', 'right'],
+  motion: ['', 'ribbon'],
   textVertical: ['', 'top', 'bottom'],
   buttons: ['', 'own', 'none'],
   overlay: ['', 'none', 'light', 'strong'],
@@ -280,7 +281,7 @@ const pickBannerChanges = (body = {}) => {
     out[k] = body[k];
   });
   if (body.imageStyle !== undefined) {
-    if (!['dimmed', 'full'].includes(body.imageStyle)) throw Object.assign(new Error('imageStyle must be dimmed or full'), { statusCode: 400 });
+    if (!['dimmed', 'full', 'cutout'].includes(body.imageStyle)) throw Object.assign(new Error('imageStyle must be dimmed, full or cutout'), { statusCode: 400 });
     out.imageStyle = body.imageStyle;
   }
   if (body.imageOpacity !== undefined) out.imageOpacity = numberOrNull(body.imageOpacity, 10, 100, 'Image visibility');
