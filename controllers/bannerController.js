@@ -98,7 +98,7 @@ const createBanner = async (req, res, next) => {
 const LAYOUT_CHOICES = {
   imageFocus: ['', 'left', 'center', 'right'],
   textPosition: ['', 'center', 'right'],
-  motion: ['', 'ribbon'],
+  motion: ['', 'ribbon', 'margin', 'halo', 'summit', 'scan', 'vault'],
   textVertical: ['', 'top', 'bottom'],
   buttons: ['', 'own', 'none'],
   overlay: ['', 'none', 'light', 'strong'],

@@ -87,7 +87,11 @@ const bannerSchema = new mongoose.Schema(
     },
     // Motion: '' = none, 'ribbon' = gold ribbons sweep in and drift, the picture rises in and the
     // text appears line by line (still for visitors who ask for reduced motion)
-    motion: { type: String, enum: ['', 'ribbon'], default: '' },
+    // Holographic motions for full-image slides, fitted to the picture's pose: 'halo' (orbit of light,
+    // Everest emblem, rings from joined hands), 'summit' (mountain wireframe, altitude, rising light), 'scan'
+    // (XRF readout from a pointing finger), 'vault' (secure-payment hologram over an open palm),
+    // 'margin' (the ribbon motion plus a 3% hologram over the 3% slide's jewellery box)
+    motion: { type: String, enum: ['', 'ribbon', 'margin', 'halo', 'summit', 'scan', 'vault'], default: '' },
     // Optional per-device images: empty = use imageUrl
     imageUrlTablet: { type: String, trim: true, default: '' },
     imageUrlMobile: { type: String, trim: true, default: '' },
