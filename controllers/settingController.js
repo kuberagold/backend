@@ -16,14 +16,15 @@ const EDITABLE = [
 const SOCIAL = ['facebook', 'instagram', 'tiktok', 'youtube', 'x', 'linkedin'];
 const BUSINESS_TEXT = { legalName: 150, panNumber: 30, registrationNumber: 60, areasServed: 300 };
 const BUSINESS_URL = ['googleBusinessUrl', 'googleReviewUrl'];
-const GALLERY_KINDS = ['shop', 'xrf', 'team', 'other'];
+const GALLERY_KINDS = ['shop', 'counter', 'xrf', 'team', 'events', 'certificates', 'other'];
+const GALLERY_MAX = 60;
 const HTTPS = /^https:\/\/[^\s"'<>]+$/i;
 const badRequest = (message) => Object.assign(new Error(message), { statusCode: 400 });
 
 // Photos must be files uploaded to this site (/notices/file/<id>) or https links
 const pickGallery = (list) => {
   if (!Array.isArray(list)) throw badRequest('Photos must be a list.');
-  if (list.length > 30) throw badRequest('Up to 30 photos.');
+  if (list.length > GALLERY_MAX) throw badRequest(`Up to ${GALLERY_MAX} photos.`);
   return list.map((p) => {
     const url = String(p?.url || '').trim();
     if (!BANNER_FILE.test(url) && !HTTPS.test(url)) throw badRequest('Each photo must be an uploaded image.');
@@ -119,9 +120,27 @@ const updateSettings = async (req, res, next) => {
   }
 };
 
+// Admin > Gallery: saves only the photo list, so admins can manage photos without the other settings
+const updateGallery = async (req, res, next) => {
+  try {
+    const gallery = pickGallery(req.body?.gallery);
+    if (mongoose.connection.readyState === 1) {
+      const current = await loadSettings();
+      const settings = await Setting.findByIdAndUpdate(current._id, { $set: { gallery } }, { new: true, runValidators: true });
+      await requestRebuild();
+      return successResponse(res, { message: 'Gallery saved', data: { gallery: settings.gallery } });
+    }
+    memoryStore.settings.gallery = gallery;
+    return successResponse(res, { message: 'Gallery saved', data: { gallery } });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getPublicSettings,
   updateSettings,
+  updateGallery,
   getBranches, // kept so the older /api/settings/branches URL still works
   loadSettings
 };

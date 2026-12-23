@@ -39,13 +39,13 @@ const settingSchema = new mongoose.Schema(
       // Places customers come from, comma-separated, e.g. "Lalitpur, Kathmandu, Bhaktapur"
       areasServed: { type: String, default: '' }
     },
-    // Real photos of the shop, the XRF machine and the team (About page and Google's business data)
+    // Real business photos (Admin > Gallery): shown on the Gallery and About pages and given to Google
     gallery: {
       type: [{
         url: { type: String, required: true },
         caption: { type: String, default: '' },
         captionNe: { type: String, default: '' },
-        kind: { type: String, enum: ['shop', 'xrf', 'team', 'other'], default: 'shop' }
+        kind: { type: String, enum: ['shop', 'counter', 'xrf', 'team', 'events', 'certificates', 'other'], default: 'shop' }
       }],
       default: []
     },
