@@ -12,12 +12,19 @@ const Setting = require('../models/Setting');
 const {
   MAX_DAILY_APPOINTMENTS,
   APPOINTMENT_TIME_SLOTS,
+  CLOSED_WEEKDAYS,
   INQUIRY_STATUSES,
   NEPAL_TIMEZONE
 } = require('../config/constants');
 
 const APPOINTMENT = 'valuation_appointment';
 const SLOTS = APPOINTMENT_TIME_SLOTS || [];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// The branch is closed on this date (e.g. Saturday, the weekly holiday): its day name, else ''
+const closedDay = (date) => {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return (CLOSED_WEEKDAYS || []).includes(day) ? DAY_NAMES[day] : '';
+};
 const DAILY_LIMIT = MAX_DAILY_APPOINTMENTS || 14;
 // Statuses that no longer hold a time slot
 const FREE_STATUSES = ['cancelled'];
@@ -55,6 +62,8 @@ const scheduleOrder = (a, b) =>
 const checkBooking = async ({ date, slot, branch, phone, email, excludeId, allowPast = false }) => {
   if (!DATE_RE.test(date || '')) return 'Appointment date must be YYYY-MM-DD.';
   if (!SLOTS.includes(slot)) return 'Please choose one of the listed time slots.';
+  const closed = closedDay(date);
+  if (closed) return `We are closed on ${closed}s (weekly holiday), so appointments cannot be booked on ${date}. Please choose another day.`;
   if (!allowPast && date < nepalDate()) {
     return 'Appointments cannot be booked for past dates. Please choose today or a future date.';
   }
@@ -100,6 +109,18 @@ const getAvailableSlots = async (req, res, next) => {
     const branch = typeof req.query.branch === 'string' ? req.query.branch.slice(0, 150) : '';
     if (!DATE_RE.test(date)) {
       return errorResponse(res, { statusCode: 400, message: 'Date parameter (YYYY-MM-DD) is required.' });
+    }
+
+    // Closed day (weekly holiday): no times at all
+    const closed = closedDay(date);
+    if (closed) {
+      return successResponse(res, {
+        message: `Closed on ${closed}s`,
+        data: {
+          date, branch: branch || 'All Branches', totalDailyLimit: DAILY_LIMIT, bookedCount: 0, remainingSlots: 0,
+          isFullyBooked: true, isClosed: true, closedDay: closed, allSlots: SLOTS, availableSlots: [], bookedSlots: []
+        }
+      });
     }
 
     let booked = [];
