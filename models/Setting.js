@@ -45,6 +45,9 @@ const settingSchema = new mongoose.Schema(
         url: { type: String, required: true },
         caption: { type: String, default: '' },
         captionNe: { type: String, default: '' },
+        // What the photo shows, for people who cannot see it and for Google Images
+        alt: { type: String, default: '' },
+        altNe: { type: String, default: '' },
         kind: { type: String, enum: ['shop', 'counter', 'xrf', 'team', 'events', 'certificates', 'other'], default: 'shop' }
       }],
       default: []

@@ -32,6 +32,8 @@ const pickGallery = (list) => {
       url: url.slice(0, 500),
       caption: String(p.caption || '').trim().slice(0, 200),
       captionNe: String(p.captionNe || '').trim().slice(0, 200),
+      alt: String(p.alt || '').trim().slice(0, 150),
+      altNe: String(p.altNe || '').trim().slice(0, 150),
       kind: GALLERY_KINDS.includes(p.kind) ? p.kind : 'shop'
     };
   });
