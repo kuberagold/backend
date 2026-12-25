@@ -13,6 +13,7 @@ const {
   MAX_DAILY_APPOINTMENTS,
   APPOINTMENT_TIME_SLOTS,
   CLOSED_WEEKDAYS,
+  DAY_APPOINTMENT_HOURS,
   INQUIRY_STATUSES,
   NEPAL_TIMEZONE
 } = require('../config/constants');
@@ -20,6 +21,30 @@ const {
 const APPOINTMENT = 'valuation_appointment';
 const SLOTS = APPOINTMENT_TIME_SLOTS || [];
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// "11:00 AM" → minutes after midnight
+const minutesOf = (label) => {
+  const m = String(label).match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+  if (!m) return null;
+  return ((Number(m[1]) % 12) + (m[3].toUpperCase() === 'PM' ? 12 : 0)) * 60 + Number(m[2]);
+};
+// Shorter hours on this date's weekday (e.g. Saturday 11:00 AM to 4:00 PM): { day, from, to }, else null
+const dayHours = (date) => {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  const w = (DAY_APPOINTMENT_HOURS || {})[day];
+  return w ? { day: DAY_NAMES[day], from: w[0], to: w[1] } : null;
+};
+// The time slots offered on this date: all of them, or only those inside that day's shorter hours
+const slotsFor = (date) => {
+  const h = dayHours(date);
+  if (!h) return SLOTS;
+  const from = minutesOf(h.from);
+  const to = minutesOf(h.to);
+  return SLOTS.filter((s) => {
+    const [start, end] = s.split(' - ').map(minutesOf);
+    return start >= from && end <= to;
+  });
+};
+
 // The branch is closed on this date (e.g. Saturday, the weekly holiday): its day name, else ''
 const closedDay = (date) => {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
@@ -64,6 +89,10 @@ const checkBooking = async ({ date, slot, branch, phone, email, excludeId, allow
   if (!SLOTS.includes(slot)) return 'Please choose one of the listed time slots.';
   const closed = closedDay(date);
   if (closed) return `We are closed on ${closed}s (weekly holiday), so appointments cannot be booked on ${date}. Please choose another day.`;
+  if (!slotsFor(date).includes(slot)) {
+    const h = dayHours(date);
+    return `On ${h.day}s, appointments are from ${h.from} to ${h.to}. Please choose a time between those hours.`;
+  }
   if (!allowPast && date < nepalDate()) {
     return 'Appointments cannot be booked for past dates. Please choose today or a future date.';
   }
@@ -133,21 +162,25 @@ const getAvailableSlots = async (req, res, next) => {
         i.appointmentDate === date && i.inquiryType === APPOINTMENT && !FREE_STATUSES.includes(i.status) && (!branch || i.branch === branch));
     }
 
+    // Slots offered that day (fewer on a day with shorter hours, e.g. Saturday)
+    const daySlots = slotsFor(date);
+    const limit = Math.min(DAILY_LIMIT, daySlots.length);
     const bookedSlots = booked.map((i) => i.appointmentTimeSlot).filter(Boolean);
     const bookedSet = new Set(bookedSlots);
-    const isFullyBooked = bookedSlots.length >= DAILY_LIMIT;
+    const isFullyBooked = bookedSlots.length >= limit;
 
     return successResponse(res, {
       message: 'Available appointment slots retrieved successfully',
       data: {
         date,
         branch: branch || 'All Branches',
-        totalDailyLimit: DAILY_LIMIT,
+        totalDailyLimit: limit,
         bookedCount: bookedSlots.length,
-        remainingSlots: Math.max(0, DAILY_LIMIT - bookedSlots.length),
+        remainingSlots: Math.max(0, limit - bookedSlots.length),
         isFullyBooked,
-        allSlots: SLOTS,
-        availableSlots: isFullyBooked ? [] : SLOTS.filter((s) => !bookedSet.has(s)),
+        dayHours: dayHours(date),
+        allSlots: daySlots,
+        availableSlots: isFullyBooked ? [] : daySlots.filter((s) => !bookedSet.has(s)),
         // Only slot labels, never who booked them (this endpoint is public)
         bookedSlots
       }

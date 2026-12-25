@@ -31,6 +31,9 @@ module.exports = {
   // Weekdays with no appointments (0 = Sunday … 6 = Saturday), e.g. [6] to close Saturdays.
   // Empty: appointments every day. Keep in step with frontend/src/utils/openDays.js.
   CLOSED_WEEKDAYS: [],
+  // Shorter appointment hours on some weekdays: only the slots inside [from, to] are offered.
+  // Saturday: 11:00 AM to 4:00 PM. Keep in step with frontend/src/utils/openDays.js.
+  DAY_APPOINTMENT_HOURS: { 6: ['11:00 AM', '4:00 PM'] },
   APPOINTMENT_TIME_SLOTS: [
     '11:00 AM - 11:30 AM',
     '11:30 AM - 12:00 PM',
