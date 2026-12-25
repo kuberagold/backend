@@ -28,8 +28,9 @@ module.exports = {
   NEPAL_TIMEZONE: 'Asia/Kathmandu',
   BLOG_STATUSES: ['draft', 'published'],
   MAX_DAILY_APPOINTMENTS: 14,
-  // Weekdays with no appointments (0 = Sunday … 6 = Saturday). Saturday is the weekly holiday.
-  CLOSED_WEEKDAYS: [6],
+  // Weekdays with no appointments (0 = Sunday … 6 = Saturday), e.g. [6] to close Saturdays.
+  // Empty: appointments every day. Keep in step with frontend/src/utils/openDays.js.
+  CLOSED_WEEKDAYS: [],
   APPOINTMENT_TIME_SLOTS: [
     '11:00 AM - 11:30 AM',
     '11:30 AM - 12:00 PM',
