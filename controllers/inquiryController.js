@@ -13,6 +13,7 @@ const {
   MAX_DAILY_APPOINTMENTS,
   APPOINTMENT_TIME_SLOTS,
   CLOSED_WEEKDAYS,
+  CLOSED_DATES,
   DAY_APPOINTMENT_HOURS,
   INQUIRY_STATUSES,
   NEPAL_TIMEZONE
@@ -50,6 +51,8 @@ const closedDay = (date) => {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
   return (CLOSED_WEEKDAYS || []).includes(day) ? DAY_NAMES[day] : '';
 };
+// The branch is closed on this single date (holiday or special closure)
+const closedDate = (date) => (CLOSED_DATES || []).includes(date);
 const DAILY_LIMIT = MAX_DAILY_APPOINTMENTS || 14;
 // Statuses that no longer hold a time slot
 const FREE_STATUSES = ['cancelled'];
@@ -89,6 +92,7 @@ const checkBooking = async ({ date, slot, branch, phone, email, excludeId, allow
   if (!SLOTS.includes(slot)) return 'Please choose one of the listed time slots.';
   const closed = closedDay(date);
   if (closed) return `We are closed on ${closed}s (weekly holiday), so appointments cannot be booked on ${date}. Please choose another day.`;
+  if (closedDate(date)) return `We are closed on ${date}, so appointments cannot be booked that day. Sorry for the inconvenience. Please choose another day.`;
   if (!slotsFor(date).includes(slot)) {
     const h = dayHours(date);
     return `On ${h.day}s, appointments are from ${h.from} to ${h.to}. Please choose a time between those hours.`;
@@ -141,13 +145,13 @@ const getAvailableSlots = async (req, res, next) => {
     }
 
     // Closed day (weekly holiday): no times at all
-    const closed = closedDay(date);
+    const closed = closedDay(date) || (closedDate(date) ? DAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()] : '');
     if (closed) {
       return successResponse(res, {
         message: `Closed on ${closed}s`,
         data: {
           date, branch: branch || 'All Branches', totalDailyLimit: DAILY_LIMIT, bookedCount: 0, remainingSlots: 0,
-          isFullyBooked: true, isClosed: true, closedDay: closed, allSlots: SLOTS, availableSlots: [], bookedSlots: []
+          isFullyBooked: true, isClosed: true, closedDay: closed, closedDate: closedDate(date), allSlots: SLOTS, availableSlots: [], bookedSlots: []
         }
       });
     }
